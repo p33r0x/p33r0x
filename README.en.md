@@ -1,0 +1,189 @@
+# p33r0x — P2P messenger with end-to-end GOST encryption
+
+> Русская версия: [README.md](README.md)
+
+A P2P messenger with end-to-end encryption on GOST cryptography and onion
+routing. No central server: nodes are either clients or relays. A client can
+have several devices — they synchronize messages automatically. Undelivered
+messages carry a TTL (7 days by default).
+
+## Features
+
+- fully P2P: no central server, no single point of failure
+- E2E encryption on GOST algorithms (signature, hash, block cipher, key agreement)
+- onion routing over relay chains (relay nodes: any user can run one)
+- multi-device: automatic message history sync between devices
+- user name service (human-readable name -> user key, without a central registry)
+- TTL for undelivered messages (and for network records)
+- basic group chats (invite, fan-out, group key rotation)
+- crypto agility: versioned protocol + numbered crypto suites, designed for a
+  future migration to post-quantum algorithms (docs/VERSIONING.md)
+- localization (gettext): English msgids in the code, Russian catalog (po/ru.po),
+  graceful English fallback when the locale/catalog is missing (docs/I18N.md)
+- clients: Linux (Qt 6), Android (Qt 6); iOS — optional, later
+- v1 data: text and files; calls/voice are reserved in the protocol, not implemented
+- license: GPL-3.0-or-later
+
+## Encryption
+
+- GOST R 34.10-2012 (512-bit, paramset A) — identity signatures, device certs
+- Streebog-512/256 — fingerprints, MAC keys, file hashes
+- Kuznechik-CTR + HMAC-Streebog-512 (Encrypt-then-MAC) — message AEAD
+- ECDH (34.10) + HKDF-Streebog bound to the handshake transcript — session keys
+- PBKDF2-HMAC-Streebog-512 — password-wrapped key containers
+- Provider: gost-engine 3.x as an OpenSSL 3.4+/4.x provider (details: docs/PHASE0.md)
+
+Versioning and crypto agility (PLAN §3.7, docs/VERSIONING.md): the protocol carries
+a version byte and negotiates a numbered crypto suite (u16) inside the signed
+handshake transcript — algorithms can be replaced (including a post-quantum
+migration via hybrid GOST+PQ suites) without breaking the protocol, identities
+or stored artifacts.
+
+## Building
+
+Requirements: CMake >= 3.28, a C++20-capable compiler, OpenSSL >= 3.4 with the
+GOST provider (`gostprov`, package `dev-libs/gost-engine`), GoogleTest, doxygen
+(optional, for the `doc` target), clang-tidy (optional, for the `clang-tidy`
+preset), GNU gettext — msgfmt/xgettext/msgmerge (optional, for localization/NLS;
+without them the build works and gettext is the identity replacement).
+
+Presets (configure + build + test in one):
+
+```sh
+cmake --preset dev         && cmake --build --preset dev         && ctest --preset dev
+cmake --preset release     && cmake --build --preset release     && ctest --preset release
+cmake --preset asan        && cmake --build --preset asan        && ctest --preset asan
+cmake --preset tsan        && cmake --build --preset tsan        && ctest --preset tsan
+cmake --preset clang-tidy  && cmake --build --preset clang-tidy
+```
+
+Build types: `Debug`, `Release`, `MinSizeRel`, `RelWithDebInfo`, `ASAN`, `TSAN`
+(the last two are custom, gromacs-style: sanitizer flags via
+`CMAKE_CXX_FLAGS_<CONFIG>`). clang-tidy is enabled with the option
+`P33R0X_ENABLE_CLANG_TIDY=ON` (config — `.clang-tidy` in the root).
+
+Tests use GoogleTest; each `TEST` is registered in ctest separately
+(`gtest_discover_tests`).
+
+Note: in ASAN builds of the test binaries, leak detection is off by default
+(`__asan_default_options` in `tests/common/test_util.h`) — LeakSanitizer needs
+ptrace, which is usually restricted in containers/sandboxes; without this the
+binary fails at startup, which would also break discovery at build time. To
+enable leak checking on the host:
+`ASAN_OPTIONS=detect_leaks=1 ./build/asan/tests/test_crypto` (the environment
+variable takes priority over the default).
+
+## Localization (gettext)
+
+NLS is enabled via the `P33R0X_ENABLE_NLS` option (auto-detect:
+msgfmt/xgettext/msgmerge + libintl.h). Strings in the code are English msgids:
+`gettext("session: replay (old seq)")`; translations live in `po/ru.po` (domain
+`p33r0x`). With NLS disabled, `gettext`/`N_` are identity macros: the code does
+not depend on libintl and returns the English msgids. Messages with arguments —
+`i18n::format(gettext("...: {0}"), x)` (the `{N}` placeholders must be preserved
+in translations).
+
+Workflow: add a string -> `cmake --build build/dev --target pot` ->
+`--target po-merge` -> translate the new entries in `po/ru.po` -> build.
+Applications call `p33r0x::i18n::init()` once at startup. Details: `docs/I18N.md`.
+
+## Installation
+
+The core builds as a shared library (`libp33r0x_core.so.0.1.0`, soname
+`libp33r0x_core.so.0`). FHS installation (`GNUInstallDirs`; on 64-bit systems
+the libdir is detected automatically — lib/lib64):
+
+```sh
+cmake --build build/release
+cmake --install build/release                      # defaults to /usr/local
+DESTDIR=$PWD/stage cmake --install build/release   # staging for packagers
+```
+
+What is installed:
+
+- `<libdir>/libp33r0x_core.so*` — the library
+- `<includedir>/p33r0x/...` — headers (consumer: `-I<includedir>/p33r0x`, then
+  `#include <crypto/gost.h>` — the same style as inside the project)
+- `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
+- `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
+- `<bindir>/p2pctl` — the console client (below)
+
+## CLI: p2pctl
+
+The phase-1 console client (`cli/p2pctl`): a direct connection between two nodes
+over TCP with a v1 handshake and end-to-end encryption. Installed to `<bindir>`.
+
+```sh
+p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
+               [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
+p2pctl connect [--identity FILE] [--password PW] [--plaintext]
+               [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
+```
+
+Identity: an encrypted container (password via `--password` or a terminal prompt)
+or a plaintext PEM (`--plaintext`, development only); created on first run.
+Peer fingerprint verification (MITM protection): `--expect-fp FP` (display format
+or hex), `--yes` (accept any with a warning), an interactive prompt on a tty;
+without a trust decision in non-tty mode — refusal.
+
+Demo (two terminals):
+
+```sh
+# terminal 1 — listen
+p2pctl listen --port 5555 --yes
+# terminal 2 — connect and write
+p2pctl connect --yes localhost 5555
+```
+
+Russian UI: `LANG=ru_RU.UTF-8 p2pctl ...` (catalogs from the installation or
+`--catalog-dir build/dev/po` for runs from the build tree).
+
+## Documentation
+
+API documentation (Doxygen) is built in both languages at once:
+
+```sh
+cmake --build build/dev --target doc     # EN + RU
+cmake --build build/dev --target doc-en  # English only
+cmake --build build/dev --target doc-ru  # Russian only
+```
+
+Result: `build/dev/docs/en/html` and `build/dev/docs/ru/html`.
+
+Project documents (in Russian):
+
+- `PLAN.md` — detailed development plan (architecture, crypto, protocol, phases)
+- `docs/VERSIONING.md` — protocol versioning and crypto agility (suites, PQ migration)
+- `docs/I18N.md` — gettext localization: design, workflow, integration
+- `docs/RISKS.md` — risk register
+- `docs/PHASE0.md` — GOST stack verification results (gost-engine)
+- `tests/phase0/` — primitive PoC tests (CLI + EVP API)
+
+## Status
+
+**Phase 1 — identity and direct connections: done.**
+
+What is ready:
+
+- **Core** — the shared library `libp33r0x_core.so` with FHS installation
+  (library, headers, pkg-config, translation catalogs):
+  - `core/crypto` — GOST primitives: 34.10-2012 signature, Streebog, Kuznechik,
+    ECDH, HKDF/PBKDF2;
+  - `core/identity` — password-protected key store, identity, device
+    certificate, rotation certificate, contacts;
+  - `core/protocol` — handshake (mutual signatures, fingerprint verification,
+    crypto-suite negotiation), session (envelopes, replay protection, TTL),
+    suite registry `suite.h`;
+  - `core/net` — TCP framing;
+  - `core/i18n` — gettext localization (`po/ru.po`, 92 strings).
+- **CLI** `p2pctl` — `listen`/`connect`, TOFU fingerprint check, encrypted and
+  plaintext identity, Russian localization; installed to `<bindir>`.
+- **Quality** — 84 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
+  documentation EN+RU: 0 warnings.
+
+The fingerprint is bound to the crypto suite (docs/VERSIONING.md §6.1); the
+phase checklist (VERSIONING.md §10) is closed: the versioning and crypto
+agility infrastructure is in place — suite negotiation in signed handshake
+transcripts and a rotation certificate for key rotation.
+
+**Next — Phase 2**: DHT and peer discovery (PLAN §5.8). Details — PLAN.md §11.

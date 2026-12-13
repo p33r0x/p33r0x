@@ -1,0 +1,29 @@
+# CMake build directories (presets: dev, release, asan, tsan, clang-tidy)
+build/
+
+# clangd / editor tool caches
+.cache/
+
+# Generated translation template — regenerate with:
+#   cmake --build build/dev --target pot
+po/*.pot
+
+# Transient gettext / msgmerge artifacts
+*.po~
+*.mo
+
+# Compiled objects and libraries (defensive; normally only under build/)
+*.o
+*.a
+*.so
+*.so.*
+
+# CMake compile database and user-local presets (if ever outside build/)
+compile_commands.json
+CMakeUserPresets.json
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+.*.swp

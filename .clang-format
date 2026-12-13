@@ -1,0 +1,104 @@
+---
+# p33r0x clang-format rules — based on the gromacs style (~/Develop/gromacs/.clang-format),
+# adapted for this project: include categories reflect the p33r0x layout (project
+# headers, OpenSSL/gtest, C system, C++ standard), and the gromacs-specific bits
+# (gmxpre.h, ForEachMacros, .cu main-source detection) are removed.
+#
+# Style highlights: Allman braces, 100-column limit, 4-space indent, left-pointed
+# pointers, no namespace indentation, sorted/regrouped includes.
+Language:        Cpp
+AccessModifierOffset: -4
+AlignAfterOpenBracket: Align
+AlignConsecutiveAssignments: true
+AlignConsecutiveDeclarations: true
+AlignEscapedNewlines: Left
+AlignOperands:   true
+AlignTrailingComments: true
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowShortBlocksOnASingleLine: Always
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AlwaysBreakAfterDefinitionReturnType: None
+AlwaysBreakAfterReturnType: None
+AlwaysBreakBeforeMultilineStrings: true
+AlwaysBreakTemplateDeclarations: Yes
+BinPackArguments: false
+BinPackParameters: false
+BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeBraces: Allman
+BreakBeforeTernaryOperators: true
+BreakConstructorInitializers: AfterColon
+BreakAfterJavaFieldAnnotations: false
+BreakInheritanceList: AfterColon
+BreakStringLiterals: true
+ColumnLimit:     100
+CommentPragmas:  '^ IWYU pragma:|NOLINT'
+ConstructorInitializerAllOnOneLineOrOnePerLine: true
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 8
+Cpp11BracedListStyle: false
+DerivePointerAlignment: false
+DisableFormat:   false
+ExperimentalAutoDetectBinPacking: false
+FixNamespaceComments: true
+IncludeBlocks: Regroup
+IncludeCategories:
+  # Project's own headers (quoted): "crypto/gost.h", "protocol/handshake.h", "i18n.h".
+  - Regex:           '^"'
+    Priority:        10
+  # OpenSSL provider headers.
+  - Regex:           '^<openssl/'
+    Priority:        20
+  # GoogleTest.
+  - Regex:           '^<gtest/'
+    Priority:        25
+  # C system headers ending in .h (<unistd.h>, <arpa/inet.h>, <sys/socket.h>, ...).
+  - Regex:           '^<.*\.h>$'
+    Priority:        30
+  # C++ standard headers without a path (<vector>, <cstdint>, <string>, ...).
+  - Regex:           '^<[a-z0-9_]+>$'
+    Priority:        40
+  # Any remaining angle-bracket headers.
+  - Regex:           '^<.*>$'
+    Priority:        50
+IndentPPDirectives: AfterHash
+IndentCaseLabels: true
+IndentWidth:     4
+IndentWrappedFunctionNames: false
+JavaScriptQuotes: Leave
+JavaScriptWrapImports: true
+KeepEmptyLinesAtTheStartOfBlocks: true
+MacroBlockBegin: ''
+MacroBlockEnd:   ''
+MaxEmptyLinesToKeep: 2
+NamespaceIndentation: None
+ObjCBlockIndentWidth: 2
+ObjCSpaceAfterProperty: false
+ObjCSpaceBeforeProtocolList: false
+PenaltyBreakBeforeFirstCallParameter: 1
+PenaltyBreakComment: 300
+PenaltyBreakFirstLessLess: 120
+PenaltyBreakString: 1000
+PenaltyExcessCharacter: 2
+PenaltyReturnTypeOnItsOwnLine: 100
+PointerAlignment: Left
+ReflowComments:  true
+SortIncludes:    CaseSensitive
+SortUsingDeclarations: true
+SpaceAfterCStyleCast: false
+SpaceBeforeAssignmentOperators: true
+SpaceBeforeParens: ControlStatements
+SpaceInEmptyParentheses: false
+SpacesBeforeTrailingComments: 1
+SpacesInAngles:  false
+SpaceAfterTemplateKeyword: false
+SpacesInContainerLiterals: false
+SpacesInCStyleCastParentheses: false
+SpacesInParentheses: false
+SpacesInSquareBrackets: false
+Standard:        c++20
+TabWidth:        8
+UseTab:          Never
+...

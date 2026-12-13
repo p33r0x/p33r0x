@@ -1,0 +1,57 @@
+# clang-tidy configuration for p33r0x.
+#
+# Adapted from optoswitch-ctrl: correctness and safety checks first. Style
+# checks that fight .clang-format or the project's idioms are disabled
+# explicitly below. The crypto layer intentionally uses C-style OpenSSL
+# interop (raw pointers with RAII, casts, magic constants from standards),
+# so the corresponding checks are off.
+#
+# Disabled at the bottom of the list (with reasons inline as trailing notes
+# are NOT possible inside the folded scalar, so they live here):
+#   - readability-implicit-bool-conversion: pointer null checks `if (!ptr)`
+#     are the C-interop idiom (26 occurrences otherwise).
+#   - cppcoreguidelines-pro-type-vararg: fprintf in test CHECK macros.
+#   - cppcoreguidelines-avoid-do-while: do { } while (0) is the statement-
+#     macro idiom in test CHECK macros.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-braces-around-statements,
+  -readability-uppercase-literal-suffix,
+  -readability-trailing-comma,
+  -readability-simplify-boolean-expr,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-special-member-functions,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -misc-non-private-member-variables-in-classes,
+  -bugprone-signed-bitwise,
+  -bugprone-easily-swappable-parameters,
+  -readability-ambiguous-smartptr-reset-call,
+  -misc-include-cleaner,
+  -readability-implicit-bool-conversion,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-avoid-do-while
+WarningsAsErrors: ''
+HeaderFilterRegex: 'core/.*'
+CheckOptions:
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '30'
+  - key: cppcoreguidelines-narrowing-conversions.PedanticMode
+    value: 'false'
+  - key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
+    value: 'true'

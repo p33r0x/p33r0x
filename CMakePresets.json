@@ -1,0 +1,58 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "P33R0X_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Debug (development)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "release",
+      "displayName": "Release",
+      "inherits": "base"
+    },
+    {
+      "name": "asan",
+      "displayName": "AddressSanitizer (CMAKE_BUILD_TYPE=ASAN)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "ASAN" }
+    },
+    {
+      "name": "tsan",
+      "displayName": "ThreadSanitizer (CMAKE_BUILD_TYPE=TSAN)",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "TSAN" }
+    },
+    {
+      "name": "clang-tidy",
+      "displayName": "Debug + clang-tidy on every compile",
+      "inherits": "dev",
+      "cacheVariables": { "P33R0X_ENABLE_CLANG_TIDY": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "tsan", "configurePreset": "tsan" },
+    { "name": "clang-tidy", "configurePreset": "clang-tidy" }
+  ],
+  "testPresets": [
+    { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },
+    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
+    { "name": "tsan", "configurePreset": "tsan", "output": { "outputOnFailure": true } },
+    { "name": "clang-tidy", "configurePreset": "clang-tidy", "output": { "outputOnFailure": true } }
+  ]
+}

@@ -1,0 +1,452 @@
+# Russian translation for p33r0x.
+# This file is distributed under the same license as the p33r0x package.
+# Alexey Shvetsov <alexxyum@gmail.com>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: p33r0x 0.1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-13 20:22+0300\n"
+"PO-Revision-Date: 2026-12-13 15:40+0300\n"
+"Last-Translator: Alexey Shvetsov <alexxyum@gmail.com>\n"
+"Language-Team: Russian\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:138
+msgid "password: "
+msgstr "пароль: "
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:163
+msgid "no password given and stdin is not a terminal; use --password"
+msgstr "пароль не задан, а stdin не является терминалом; используйте --password"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:171
+msgid "identity not found, creating a new one..."
+msgstr "аккаунт не найден, создаю новый..."
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:177
+msgid "WARNING: saving identity UNENCRYPTED (plaintext PEM)"
+msgstr "ПРЕДУПРЕЖДЕНИЕ: аккаунт сохраняется БЕЗ шифрования (открытый PEM)"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:183
+#, c++-format
+msgid "identity created: {0}"
+msgstr "аккаунт создан: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:190
+msgid ""
+"identity is encrypted; provide --password (or delete the file to recreate it)"
+msgstr "аккаунт зашифрован; укажите --password (или удалите файл, чтобы создать новый)"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:208
+#, c++-format
+msgid "invalid fingerprint: {0}"
+msgstr "неверный отпечаток: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:213
+#, c++-format
+msgid "peer fingerprint mismatch: expected {0}, got {1}"
+msgstr "отпечаток собеседника не совпадает: ожидался {0}, получен {1}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:219
+msgid "WARNING: peer fingerprint not verified (--yes)"
+msgstr "ПРЕДУПРЕЖДЕНИЕ: отпечаток собеседника не проверен (--yes)"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:224
+msgid "peer fingerprint not verified; use --expect-fp or --yes"
+msgstr "отпечаток собеседника не проверен; используйте --expect-fp или --yes"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:225
+#, c++-format
+msgid "peer fingerprint: {0}"
+msgstr "отпечаток собеседника: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:228
+msgid "trust this peer? [y/N] "
+msgstr "доверять этому собеседнику? [y/N] "
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:234
+msgid "aborted by user"
+msgstr "прервано пользователем"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:256
+#, c++-format
+msgid "peer message error: {0}"
+msgstr "ошибка сообщения от собеседника: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:262
+#, c++-format
+msgid "peer: {0}"
+msgstr "собеседник: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:267
+#, c++-format
+msgid "(unsupported message type {0}, {1} bytes)"
+msgstr "(неподдерживаемый тип сообщения {0}, {1} байт)"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:273
+msgid "peer disconnected"
+msgstr "собеседник отключился"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:319
+#, c++-format
+msgid "send failed: {0}"
+msgstr "не удалось отправить: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:351
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:389
+#, c++-format
+msgid "local identity: {0}"
+msgstr "локальный аккаунт: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:356
+#, c++-format
+msgid "listening on port {0}..."
+msgstr "слушаю порт {0}..."
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:358
+msgid "waiting for connection..."
+msgstr "ожидание подключения..."
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:365
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:401
+msgid "malformed handshake message from peer"
+msgstr "некорректное сообщение рукопожатия от собеседника"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:367
+msgid "peer connected"
+msgstr "собеседник подключился"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:421
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:424
+#, c++-format
+msgid "invalid port: {0}"
+msgstr "неверный порт: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:436
+#, c++-format
+msgid "option {0} requires a value"
+msgstr "для опции {0} требуется значение"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:461
+msgid "missing mode: expected 'listen' or 'connect'"
+msgstr "не задан режим: ожидается 'listen' или 'connect'"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:466
+msgid "listen takes no positional arguments"
+msgstr "режим listen не принимает позиционных аргументов"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:469
+msgid "connect requires HOST and PORT"
+msgstr "режим connect требует HOST и PORT"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:473
+#, c++-format
+msgid "unknown mode: {0}"
+msgstr "неизвестный режим: {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:483
+msgid ""
+"Usage:\n"
+"  p2pctl listen [options]\n"
+"  p2pctl connect [options] HOST PORT\n"
+"  p2pctl --version\n"
+"  p2pctl --help\n"
+"\n"
+"Options:\n"
+"  --identity FILE     identity file (default: ./p33r0x-identity.pem)\n"
+"  --port N            listen port, 0 = ephemeral (default: 0)\n"
+"  --bind HOST         listen address (default: 0.0.0.0)\n"
+"  --password PW       identity password (prompted interactively if omitted)\n"
+"  --plaintext         use or save the identity as plaintext PEM (dev only)\n"
+"  --expect-fp FP      expected peer fingerprint (display format or hex)\n"
+"  --yes               accept any peer fingerprint without checking\n"
+"  --catalog-dir DIR   locale catalog directory (development runs)\n"
+msgstr ""
+"Использование:\n"
+"  p2pctl listen [опции]\n"
+"  p2pctl connect [опции] HOST PORT\n"
+"  p2pctl --version\n"
+"  p2pctl --help\n"
+"\n"
+"Опции:\n"
+"  --identity FILE     файл аккаунта (по умолчанию: ./p33r0x-"
+"identity.pem)\n"
+"  --port N            порт прослушивания, 0 — эфемерный (по умолчанию: 0)\n"
+"  --bind HOST         адрес прослушивания (по умолчанию: 0.0.0.0)\n"
+"  --password PW       пароль аккаунта (запрашивается интерактивно, если "
+"не задан)\n"
+"  --plaintext         использовать или сохранить аккаунт открытым PEM "
+"(только разработка)\n"
+"  --expect-fp FP      ожидаемый отпечаток собеседника (в виде отображения "
+"или hex)\n"
+"  --yes               принимать любого собеседника без проверки отпечатка\n"
+"  --catalog-dir DIR   каталог каталогов локализации (для запусков из дерева "
+"сборки)\n"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:521
+#, c++-format
+msgid "p33r0x {0}"
+msgstr "p33r0x {0}"
+
+#: /home/alexxy/Develop/p33r0x/cli/p2pctl.cpp:540
+#, c++-format
+msgid "error: {0}"
+msgstr "ошибка: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:217
+msgid "kdf: invalid output length"
+msgstr "kdf: недопустимая длина выхода"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:248
+msgid "pbkdf2: iterations must be > 0"
+msgstr "pbkdf2: iterations должно быть > 0"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:250
+msgid "pbkdf2: invalid output length"
+msgstr "pbkdf2: недопустимая длина выхода"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:341
+msgid "public_from_raw: need raw x||y of 128 bytes"
+msgstr "public_from_raw: нужен raw x||y длиной 128 байт"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:360
+msgid "to_priv_pem: no private key"
+msgstr "to_priv_pem: нет закрытого ключа"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:375
+msgid "pub_raw: no key"
+msgstr "pub_raw: ключ не задан"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:404
+msgid "sign: no private key"
+msgstr "sign: нет закрытого ключа"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:441
+msgid "ecdh: no private key"
+msgstr "ecdh: нет закрытого ключа"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:442
+msgid "ecdh: peer has no key"
+msgstr "ecdh: у пира нет ключа"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:464
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:499
+msgid "aead: key_enc must be 32 bytes"
+msgstr "aead: key_enc должен быть 32 байта"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:465
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:500
+msgid "aead: key_mac must be 32 bytes"
+msgstr "aead: key_mac должен быть 32 байта"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:466
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:501
+msgid "aead: nonce must be 16 bytes"
+msgstr "aead: nonce должен быть 16 байт"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:502
+msgid "aead: data too short"
+msgstr "aead: слишком короткие данные"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:521
+msgid "aead: tag mismatch (data corrupted or wrong key)"
+msgstr "aead: тег не совпал (данные повреждены или ключ не тот)"
+
+#: /home/alexxy/Develop/p33r0x/core/crypto/gost.cpp:574
+msgid "format_fingerprint: need 32 bytes"
+msgstr "format_fingerprint: нужно 32 байта"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:78
+msgid "contacts: fingerprint must be 32 bytes"
+msgstr "contacts: отпечаток должен быть 32 байта"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:80
+msgid "contacts: pub_raw must be 128 bytes"
+msgstr "contacts: pub_raw должен быть 128 байт"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:82
+msgid "contacts: invalid name (empty or contains \\t/\\n/\\r)"
+msgstr "contacts: некорректное имя (пустое или содержит \\t/\\n/\\r)"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:140
+#, c++-format
+msgid "contacts: damaged line {0} in {1}"
+msgstr "contacts: повреждённая строка {0} в {1}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:147
+#, c++-format
+msgid "contacts: invalid name in line {0}"
+msgstr "contacts: некорректное имя в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/contacts.cpp:150
+#, c++-format
+msgid "contacts: invalid hex in line {0}"
+msgstr "contacts: неверный hex в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:39
+#, c++-format
+msgid "keystore: cannot open file: {0}"
+msgstr "keystore: не удалось открыть файл: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:45
+#, c++-format
+msgid "keystore: cannot write file: {0}"
+msgstr "keystore: не удалось записать файл: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:49
+#, c++-format
+msgid "keystore: write error: {0}"
+msgstr "keystore: ошибка записи: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:74
+msgid "keystore: iterations must be > 0"
+msgstr "keystore: iterations должно быть > 0"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:125
+#, c++-format
+msgid "keystore: container too short: {0}"
+msgstr "keystore: контейнер слишком короткий: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:127
+#, c++-format
+msgid "keystore: unknown kdf_id in container: {0}"
+msgstr "keystore: неизвестный kdf_id в контейнере: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/identity/keystore.cpp:131
+#, c++-format
+msgid "keystore: invalid iteration count: {0}"
+msgstr "keystore: недопустимое число итераций: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:76
+msgid "connection closed by peer"
+msgstr "соединение закрыто удалённой стороной"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:80
+msgid "receive timeout"
+msgstr "таймаут приёма"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:97
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:173
+#, c++-format
+msgid "cannot resolve address (v1: localhost/IPv4): {0}"
+msgstr "не удалось разрешить адрес (v1: localhost/IPv4): {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:136
+msgid "send_frame: socket closed"
+msgstr "send_frame: сокет закрыт"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:137
+msgid "frame too large"
+msgstr "фрейм слишком большой"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:149
+msgid "recv_frame: socket closed"
+msgstr "recv_frame: сокет закрыт"
+
+#: /home/alexxy/Develop/p33r0x/core/net/tcp.cpp:156
+msgid "received frame too large"
+msgstr "получен слишком большой фрейм"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:30
+msgid "handshake: wrong hs_init field size"
+msgstr "handshake: неверный размер поля hs_init"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:32
+msgid "handshake: empty or oversized suite list"
+msgstr "handshake: пустой или слишком большой список наборов"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:48
+msgid "handshake: wrong hs_resp field size"
+msgstr "handshake: неверный размер поля hs_resp"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:70
+#, c++-format
+msgid "handshake: invalid peer public key: {0}"
+msgstr "handshake: невалидный публичный ключ пира: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:157
+msgid "handshake: initiator signature verification failed"
+msgstr "handshake: подпись инициатора не подтвердилась"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:161
+msgid "handshake: initiator fingerprint does not match the expected one"
+msgstr "handshake: отпечаток инициатора не совпал с ожидаемым"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:174
+msgid "handshake: no common crypto suite"
+msgstr "handshake: нет общего криптографического набора"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:203
+msgid "handshake: responder signature verification failed"
+msgstr "handshake: подпись респондента не подтвердилась"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:209
+msgid "handshake: responder chose an unknown suite"
+msgstr "handshake: респондент выбрал неизвестный набор"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:218
+msgid "handshake: responder chose a suite the initiator did not offer"
+msgstr "handshake: респондент выбрал набор, который инициатор не предлагал"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/handshake.cpp:223
+msgid "handshake: peer fingerprint does not match the expected one"
+msgstr "handshake: отпечаток пира не совпал с ожидаемым"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:48
+msgid "session: wrong key sizes"
+msgstr "session: неверный размер ключей"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:57
+msgid "session: fingerprint must be 32 bytes"
+msgstr "session: отпечаток должен быть 32 байта"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:102
+msgid "session: envelope too short"
+msgstr "session: конверт слишком короткий"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:109
+msgid "session: wrong version"
+msgstr "session: неверная версия"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:111
+msgid "session: unknown message type"
+msgstr "session: неизвестный тип сообщения"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:123
+msgid "session: message is not for me"
+msgstr "session: сообщение не мне"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:125
+msgid "session: unexpected sender"
+msgstr "session: неожиданный отправитель"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:127
+msgid "session: replay (old seq)"
+msgstr "session: replay (старый seq)"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:129
+msgid "session: message expired (TTL)"
+msgstr "session: сообщение истекло (TTL)"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:134
+msgid "session: truncated sealed data"
+msgstr "session: обрезанный sealed"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:150
+#, c++-format
+msgid "session: AEAD verification failed: {0}"
+msgstr "session: проверка AEAD не прошла: {0}"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:153
+msgid "session: payload too short"
+msgstr "session: payload слишком короткий"
+
+#: /home/alexxy/Develop/p33r0x/core/protocol/session.cpp:156
+msgid "session: unsupported ratchet epoch"
+msgstr "session: неподдерживаемый ratchet epoch"
