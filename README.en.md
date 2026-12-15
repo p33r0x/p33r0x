@@ -1,6 +1,6 @@
 # p33r0x — P2P messenger with end-to-end GOST encryption
 
-> Русская версия: [README.md](README.md)
+> Русская версия: [README.ru.md](README.ru.md)
 
 A P2P messenger with end-to-end encryption on GOST cryptography and onion
 routing. No central server: nodes are either clients or relays. A client can
