@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Alexey Shvetsov <alexxyum@gmail.com>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://gnu.org>.
+
+#include "net/dht_transport.h"
+
+#include <optional>
+#include <utility>
+
+namespace p33r0x::net
+{
+
+namespace
+{
+
+// I/O timeout for a server connection, ms: a stalled client must not wedge the
+// single-threaded accept loop forever.
+constexpr int kServerIoTimeoutMs = 30000;
+
+// --- little-endian / field codec (local to this module) ---
+
+void push_u16_le(std::vector<uint8_t>& v, uint16_t x)
+{
+    v.push_back(static_cast<uint8_t>(x & 0xff));
+    v.push_back(static_cast<uint8_t>((x >> 8) & 0xff));
+}
+
+bool read_u16_le(std::span<const uint8_t> data, std::size_t& off, uint16_t& out)
+{
+    if (off + 2 > data.size())
+        return false;
+    out = static_cast<uint16_t>(data[off] | (data[off + 1] << 8));
+    off += 2;
+    return true;
+}
+
+void push_node_id(std::vector<uint8_t>& v, const dht::NodeId& id)
+{
+    const auto& b = id.bytes();
+    v.insert(v.end(), b.begin(), b.end());
+}
+
+bool read_node_id(std::span<const uint8_t> data, std::size_t& off, dht::NodeId& out)
+{
+    if (off + dht::NodeId::kSize > data.size())
+        return false;
+    // subspan is exactly kSize here, so from_bytes cannot throw.
+    out = dht::NodeId::from_bytes(data.subspan(off, dht::NodeId::kSize));
+    off += dht::NodeId::kSize;
+    return true;
+}
+
+// Endpoint: host_len(u8) || host || port(u16 LE). v1 hosts are short
+// (IPv4 literal / "localhost"), so the length fits in u8.
+void push_endpoint(std::vector<uint8_t>& v, const dht::Endpoint& ep)
+{
+    v.push_back(static_cast<uint8_t>(ep.host.size()));
+    v.insert(v.end(), ep.host.begin(), ep.host.end());
+    push_u16_le(v, ep.port);
+}
+
+bool read_endpoint(std::span<const uint8_t> data, std::size_t& off, dht::Endpoint& out)
+{
+    if (off + 1 > data.size())
+        return false;
+    const std::size_t hlen = data[off];
+    ++off;
+    if (off + hlen + 2 > data.size())
+        return false;
+    const auto host_view = data.subspan(off, hlen);
+    out.host.assign(host_view.begin(), host_view.end());
+    off += hlen;
+    return read_u16_le(data, off, out.port);
+}
+
+void push_contact(std::vector<uint8_t>& v, const dht::NodeContact& c)
+{
+    push_node_id(v, c.id);
+    push_endpoint(v, c.endpoint);
+}
+
+bool read_contact(std::span<const uint8_t> data, std::size_t& off, dht::NodeContact& out)
+{
+    if (!read_node_id(data, off, out.id))
+        return false;
+    return read_endpoint(data, off, out.endpoint);
+}
+
+} // namespace
+
+// --- TcpTransport (client) ---
+
+TcpTransport::TcpTransport(int timeout_ms) : timeout_ms_(timeout_ms) {}
+
+std::vector<dht::NodeContact> TcpTransport::find_nodes(const dht::NodeContact& peer,
+                                                       const dht::NodeId&      target,
+                                                       std::size_t             k)
+{
+    try
+    {
+        const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
+        conn.set_timeouts(timeout_ms_, timeout_ms_);
+        std::vector<uint8_t> req;
+        req.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeReq));
+        push_node_id(req, target);
+        push_u16_le(req, static_cast<uint16_t>(k)); // k is a bucket size (<= 256 in practice)
+        conn.send_frame(req);
+        const std::vector<uint8_t> resp = conn.recv_frame();
+        if (resp.empty() || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::FindNodeResp)
+            return {};
+        std::size_t off   = 1;
+        uint16_t    count = 0;
+        if (!read_u16_le(resp, off, count))
+            return {};
+        std::vector<dht::NodeContact> contacts;
+        contacts.reserve(count);
+        for (uint16_t i = 0; i < count; ++i)
+        {
+            dht::NodeContact c;
+            if (!read_contact(resp, off, c))
+                return {};
+            contacts.push_back(std::move(c));
+        }
+        return contacts;
+    }
+    catch (const NetError&)
+    {
+        return {}; // unreachable peer / malformed answer
+    }
+}
+
+bool TcpTransport::store(const dht::NodeContact& peer, const dht::Record& record)
+{
+    try
+    {
+        const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
+        conn.set_timeouts(timeout_ms_, timeout_ms_);
+        std::vector<uint8_t> req;
+        req.push_back(static_cast<uint8_t>(DhtRpcType::StoreReq));
+        const std::vector<uint8_t> rw = record.to_wire();
+        req.insert(req.end(), rw.begin(), rw.end());
+        conn.send_frame(req);
+        const std::vector<uint8_t> resp = conn.recv_frame();
+        if (resp.size() < 2 || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::StoreResp)
+            return false;
+        return resp[1] != 0;
+    }
+    catch (const NetError&)
+    {
+        return false;
+    }
+}
+
+bool TcpTransport::get_record(const dht::NodeContact& peer, const dht::NodeId& key, dht::Record& out)
+{
+    try
+    {
+        const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
+        conn.set_timeouts(timeout_ms_, timeout_ms_);
+        std::vector<uint8_t> req;
+        req.push_back(static_cast<uint8_t>(DhtRpcType::GetReq));
+        push_node_id(req, key);
+        conn.send_frame(req);
+        const std::vector<uint8_t> resp = conn.recv_frame();
+        if (resp.size() < 2 || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::GetResp || resp[1] == 0)
+            return false;
+        dht::Record                    rec;
+        const std::span<const uint8_t> body(resp.begin() + 2, resp.end());
+        if (!dht::Record::from_wire(body, rec))
+            return false;
+        out = std::move(rec);
+        return true;
+    }
+    catch (const NetError&)
+    {
+        return false;
+    }
+}
+
+// --- DhtTcpServer ---
+
+DhtTcpServer::DhtTcpServer(dht::DhtNode& node, TcpListener listener, std::string host) :
+    node_(node), listener_(std::move(listener)), host_(std::move(host))
+{
+}
+
+uint16_t DhtTcpServer::port() const
+{ return listener_.port(); }
+
+void DhtTcpServer::run()
+{
+    running_.store(true);
+    for (;;)
+    {
+        std::optional<TcpConnection> conn;
+        try
+        {
+            conn.emplace(listener_.accept_one());
+        }
+        catch (const NetError&)
+        {
+            break; // accept failed or the listener went away; stop serving
+        }
+        if (!running_.load())
+            break; // a shutdown probe connection; leave the loop
+        // A single bad connection must not stop the server; its errors are
+        // contained in try_handle_connection and the loop keeps accepting.
+        static_cast<void>(try_handle_connection(*conn));
+    }
+    running_.store(false);
+}
+
+void DhtTcpServer::stop()
+{
+    running_.store(false);
+    // Best-effort: unblock a blocked accept() so run() notices the flag and
+    // returns. A refusal (false) just means the server is already down.
+    static_cast<void>(wake_accept());
+}
+
+void DhtTcpServer::handle_connection(TcpConnection& conn) const
+{
+    conn.set_timeouts(kServerIoTimeoutMs, kServerIoTimeoutMs);
+    const std::vector<uint8_t> req = conn.recv_frame();
+    if (req.empty())
+        return;
+
+    std::vector<uint8_t> resp;
+    switch (static_cast<DhtRpcType>(req[0]))
+    {
+        case DhtRpcType::FindNodeReq:
+        {
+            std::size_t off = 1;
+            dht::NodeId target;
+            uint16_t    k = 0;
+            if (!read_node_id(req, off, target) || !read_u16_le(req, off, k))
+                return;
+            const std::vector<dht::NodeContact> contacts = node_.rpc_find_nodes(target, k);
+            resp.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeResp));
+            push_u16_le(resp, static_cast<uint16_t>(contacts.size()));
+            for (const dht::NodeContact& c : contacts)
+                push_contact(resp, c);
+        }
+        break;
+        case DhtRpcType::StoreReq:
+        {
+            dht::Record                    rec;
+            const std::span<const uint8_t> body(req.begin() + 1, req.end());
+            if (!dht::Record::from_wire(body, rec))
+                return;
+            const bool accepted = node_.rpc_store(rec);
+            resp.push_back(static_cast<uint8_t>(DhtRpcType::StoreResp));
+            resp.push_back(accepted ? 1 : 0);
+        }
+        break;
+        case DhtRpcType::GetReq:
+        {
+            std::size_t off = 1;
+            dht::NodeId key;
+            if (!read_node_id(req, off, key))
+                return;
+            dht::Record rec;
+            const bool  found = node_.rpc_get(key, rec);
+            resp.push_back(static_cast<uint8_t>(DhtRpcType::GetResp));
+            resp.push_back(found ? 1 : 0);
+            if (found)
+            {
+                const std::vector<uint8_t> rw = rec.to_wire();
+                resp.insert(resp.end(), rw.begin(), rw.end());
+            }
+        }
+        break;
+        default: return; // unknown message type; no response (the client sees a close)
+    }
+    conn.send_frame(resp);
+}
+
+bool DhtTcpServer::try_handle_connection(TcpConnection& conn) const
+{
+    try
+    {
+        handle_connection(conn);
+        return true;
+    }
+    catch (const NetError&)
+    {
+        return false; // contained: timeout / EOF / malformed request
+    }
+}
+
+bool DhtTcpServer::wake_accept() const
+{
+    try
+    {
+        TcpConnection::connect_to(host_, listener_.port());
+        return true;
+    }
+    catch (const NetError&)
+    {
+        return false; // refused: the server is already down
+    }
+}
+
+} // namespace p33r0x::net

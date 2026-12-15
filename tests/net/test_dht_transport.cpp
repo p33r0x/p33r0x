@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Alexey Shvetsov <alexxyum@gmail.com>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://gnu.org>.
+
+// Integration tests for the DHT-over-TCP transport: a real DhtTcpServer serving
+// a DhtNode on loopback, driven by a client TcpTransport. Exercises STORE /
+// FIND_NODE / GET RPCs and contact (address) serialization end to end.
+//
+// Concurrency note: the server node is touched only by the server thread. The
+// test thread seeds it BEFORE the server thread starts (thread creation is a
+// happens-before edge) and afterwards verifies through RPCs, never by reading
+// the node's state directly — so there is no data race (TSAN-clean).
+// Run: ./test_dht_transport
+#include "dht/dht_node.h"
+#include "dht/endpoint.h"
+#include "dht/node_id.h"
+#include "dht/record.h"
+#include "dht/transport.h"
+#include "net/dht_transport.h"
+#include "net/tcp.h"
+// test_util.h provides __asan_default_options (detect_leaks=0) so the ASAN
+// build's discovery does not abort under ptrace-restricted sandboxes.
+#include "common/test_util.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace dht = p33r0x::dht;
+namespace net = p33r0x::net;
+using testutil::bytes;
+
+namespace
+{
+
+// A transport that answers nothing — the server-side node only serves RPCs and
+// never initiates them in these tests.
+class NullTransport final : public dht::Transport
+{
+public:
+    std::vector<dht::NodeContact> find_nodes(const dht::NodeContact& peer,
+                                             const dht::NodeId&      target,
+                                             std::size_t             k) override
+    {
+        (void)peer;
+        (void)target;
+        (void)k;
+        return {};
+    }
+    bool store(const dht::NodeContact& peer, const dht::Record& record) override
+    {
+        (void)peer;
+        (void)record;
+        return false;
+    }
+    bool get_record(const dht::NodeContact& peer, const dht::NodeId& key, dht::Record& out) override
+    {
+        (void)peer;
+        (void)key;
+        (void)out;
+        return false;
+    }
+};
+
+dht::Record make_record(const dht::NodeId& key, const std::vector<uint8_t>& value, uint64_t expires)
+{
+    dht::Record r;
+    r.key        = key;
+    r.value      = value;
+    r.sig        = std::vector<uint8_t>(128, 0x7A);
+    r.expires_at = expires;
+    return r;
+}
+
+// Brings up a DhtTcpServer serving a DhtNode on an ephemeral loopback port, in
+// its own thread. Neighbours and records are seeded BEFORE the thread starts
+// (happens-before via thread creation). Stops and joins the thread in the
+// destructor (even when a test ASSERTs out early).
+class TcpTestEnv
+{
+public:
+    using Neighbor = std::pair<dht::NodeId, dht::Endpoint>;
+
+    explicit TcpTestEnv(const dht::NodeId&              server_id,
+                        const std::vector<Neighbor>&    neighbors = {},
+                        const std::vector<dht::Record>& records   = {},
+                        std::size_t                     k         = 3) :
+        server_id_(server_id)
+    {
+        net::TcpListener listener = net::TcpListener::listen_on("127.0.0.1", 0);
+        port_                     = listener.port();
+        server_endpoint_          = dht::Endpoint{ "127.0.0.1", port_ };
+        server_node_              = std::make_unique<dht::DhtNode>(
+                server_id, null_transport_, k, nullptr, server_endpoint_);
+        server_ =
+                std::make_unique<net::DhtTcpServer>(*server_node_, std::move(listener), "127.0.0.1");
+        for (const auto& [id, ep] : neighbors)
+            server_node_->add_neighbor(id, ep);
+        for (const dht::Record& r : records)
+            server_node_->rpc_store(r);
+        thread_ = std::thread([s = server_.get()] { s->run(); });
+    }
+
+    ~TcpTestEnv()
+    {
+        if (server_ != nullptr)
+            server_->stop();
+        if (thread_.joinable())
+            thread_.join();
+    }
+
+    TcpTestEnv(const TcpTestEnv&)            = delete;
+    TcpTestEnv& operator=(const TcpTestEnv&) = delete;
+
+    uint16_t             port() const { return port_; }
+    const dht::NodeId&   server_id() const { return server_id_; }
+    const dht::Endpoint& server_endpoint() const { return server_endpoint_; }
+
+private:
+    NullTransport                      null_transport_;
+    std::unique_ptr<dht::DhtNode>      server_node_;
+    std::unique_ptr<net::DhtTcpServer> server_;
+    std::thread                        thread_;
+    uint16_t                           port_ = 0;
+    dht::NodeId                        server_id_;
+    dht::Endpoint                      server_endpoint_;
+};
+
+} // namespace
+
+TEST(DhtTcpTransport, StoreReplicatesOverTcp)
+{
+    const TcpTestEnv    env(dht::NodeId::from_data(bytes("server")));
+    net::TcpTransport   transport;
+    const dht::NodeId   client_id = dht::NodeId::from_data(bytes("client"));
+    const dht::Endpoint client_ep{ "127.0.0.1", 0 };
+    dht::DhtNode        client(client_id, transport, 3, nullptr, client_ep);
+    client.add_neighbor(env.server_id(), env.server_endpoint());
+
+    const dht::NodeId key = dht::NodeId::from_data(bytes("rec-1"));
+    const dht::Record r   = make_record(key, bytes("payload-over-tcp"), 0);
+
+    EXPECT_EQ(client.store(r), 1u); // the server peer accepted the STORE
+    EXPECT_TRUE(client.has_local(key));
+    // Verify the server holds it through a GET RPC (reading its state from this
+    // thread would race with the server thread).
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    dht::Record            out;
+    ASSERT_TRUE(transport.get_record(server_contact, key, out));
+    EXPECT_EQ(out.value, r.value);
+}
+
+TEST(DhtTcpTransport, FindNodesCarriesContactsOverTcp)
+{
+    const dht::NodeId   dummy = dht::NodeId::from_data(bytes("dummy"));
+    const dht::Endpoint dummy_ep{ "10.0.0.1", 1234 };
+    // Seed the server table before its thread starts.
+    const TcpTestEnv       env(dht::NodeId::from_data(bytes("server2")), { { dummy, dummy_ep } });
+    net::TcpTransport      transport;
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    const dht::NodeId      target = dht::NodeId::from_data(bytes("target"));
+
+    const std::vector<dht::NodeContact> contacts = transport.find_nodes(server_contact, target, 5);
+    ASSERT_EQ(contacts.size(), 1u);
+    EXPECT_EQ(contacts[0].id, dummy);
+    EXPECT_EQ(contacts[0].endpoint.host, "10.0.0.1"); // address survives the wire
+    EXPECT_EQ(contacts[0].endpoint.port, 1234);
+}
+
+TEST(DhtTcpTransport, GetRecordOverTcp)
+{
+    const dht::NodeId key = dht::NodeId::from_data(bytes("rec-3"));
+    const dht::Record r   = make_record(key, bytes("fetch-me"), 0);
+    // Seed the record into the server before its thread starts.
+    const TcpTestEnv       env(dht::NodeId::from_data(bytes("server3")), {}, { r });
+    net::TcpTransport      transport;
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    dht::Record            out;
+    ASSERT_TRUE(transport.get_record(server_contact, key, out));
+    EXPECT_EQ(out.key, key);
+    EXPECT_EQ(out.value, r.value);
+    EXPECT_EQ(out.sig, r.sig);
+    EXPECT_EQ(out.expires_at, r.expires_at);
+}
+
+TEST(DhtTcpTransport, UnreachablePeerIsTolerated)
+{
+    // A port that was bound then closed: nothing listens, so connect is refused.
+    uint16_t dead_port = 0;
+    {
+        const net::TcpListener l = net::TcpListener::listen_on("127.0.0.1", 0);
+        dead_port                = l.port();
+    }
+
+    net::TcpTransport      transport;
+    const dht::NodeContact dead{ dht::NodeId::from_data(bytes("dead")),
+                                 dht::Endpoint{ "127.0.0.1", dead_port } };
+    const dht::NodeId      target = dht::NodeId::from_data(bytes("t"));
+    EXPECT_TRUE(transport.find_nodes(dead, target, 5).empty());
+    EXPECT_FALSE(transport.store(dead, make_record(target, bytes("v"), 0)));
+    dht::Record out;
+    EXPECT_FALSE(transport.get_record(dead, target, out));
+}

@@ -106,18 +106,18 @@ What is installed:
   `#include <crypto/gost.h>` — the same style as inside the project)
 - `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
-- `<bindir>/p2pctl` — the console client (below)
+- `<bindir>/p33r0x-p2pctl` — the console client (below)
 
-## CLI: p2pctl
+## CLI: p33r0x-p2pctl
 
-The phase-1 console client (`cli/p2pctl`): a direct connection between two nodes
+The phase-1 console client (`p33r0x-p2pctl`): a direct connection between two nodes
 over TCP with a v1 handshake and end-to-end encryption. Installed to `<bindir>`.
 
 ```sh
-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
-               [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
-               [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
+p33r0x-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
+                      [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
+p33r0x-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
+                      [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
 ```
 
 Identity: an encrypted container (password via `--password` or a terminal prompt)
@@ -130,12 +130,12 @@ Demo (two terminals):
 
 ```sh
 # terminal 1 — listen
-p2pctl listen --port 5555 --yes
+p33r0x-p2pctl listen --port 5555 --yes
 # terminal 2 — connect and write
-p2pctl connect --yes localhost 5555
+p33r0x-p2pctl connect --yes localhost 5555
 ```
 
-Russian UI: `LANG=ru_RU.UTF-8 p2pctl ...` (catalogs from the installation or
+Russian UI: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (catalogs from the installation or
 `--catalog-dir build/dev/po` for runs from the build tree).
 
 ## Documentation
@@ -176,7 +176,7 @@ What is ready:
     suite registry `suite.h`;
   - `core/net` — TCP framing;
   - `core/i18n` — gettext localization (`po/ru.po`, 92 strings).
-- **CLI** `p2pctl` — `listen`/`connect`, TOFU fingerprint check, encrypted and
+- **CLI** `p33r0x-p2pctl` — `listen`/`connect`, TOFU fingerprint check, encrypted and
   plaintext identity, Russian localization; installed to `<bindir>`.
 - **Quality** — 84 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
   documentation EN+RU: 0 warnings.

@@ -14,11 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://gnu.org>.
 
-// p2pctl — the p33r0x console client (phase 1 of PLAN.md).
+// p33r0x-p2pctl — the p33r0x console client (phase 1 of PLAN.md).
 //
 // Modes:
-//   p2pctl listen [--port N] [--bind HOST] [identity options]
-//   p2pctl connect [identity options] HOST PORT
+//   p33r0x-p2pctl listen [--port N] [--bind HOST] [identity options]
+//   p33r0x-p2pctl connect [identity options] HOST PORT
 //
 // Identity: an encrypted keystore container (password via --password or an
 // interactive prompt) or a plaintext PEM (--plaintext, dev only). Created on
@@ -534,10 +534,10 @@ void print_usage()
 {
     std::cout << gettext(
             "Usage:\n"
-            "  p2pctl listen [options]\n"
-            "  p2pctl connect [options] HOST PORT\n"
-            "  p2pctl --version\n"
-            "  p2pctl --help\n"
+            "  p33r0x-p2pctl listen [options]\n"
+            "  p33r0x-p2pctl connect [options] HOST PORT\n"
+            "  p33r0x-p2pctl --version\n"
+            "  p33r0x-p2pctl --help\n"
             "\n"
             "Options:\n"
             "  --identity FILE     identity file (default: ./p33r0x-identity.pem)\n"
@@ -578,7 +578,7 @@ int main(int argc, char** argv)
     {
         if (a == "--version" || a == "-V")
         {
-            std::cout << i18n::format(gettext("p33r0x {0}"), P33R0X_VERSION) << "\n";
+            std::cout << i18n::format(gettext("p33r0x-p2pctl {0}"), P33R0X_VERSION) << "\n";
             return 0;
         }
         if (a == "--help" || a == "-h")

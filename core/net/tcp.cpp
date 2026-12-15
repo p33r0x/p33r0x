@@ -18,7 +18,7 @@
 
 #include "i18n.h"
 
-#include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -27,12 +27,54 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <utility>
 
 namespace p33r0x::net
 {
 namespace
 {
+
+// RAII wrapper for getaddrinfo() results (freed on every path, including
+// exceptions).
+struct AddrInfoFree
+{
+    void operator()(addrinfo* p) const noexcept
+    {
+        if (p != nullptr)
+            ::freeaddrinfo(p);
+    }
+};
+using AddrInfoPtr = std::unique_ptr<addrinfo, AddrInfoFree>;
+
+// Resolve host:port to a list of addresses (IPv4 and IPv6, hostnames
+// included) via getaddrinfo. nullptr on failure. `flags` is AI_PASSIVE for a
+// listening socket, 0 for connect. An empty host yields the getaddrinfo
+// default: loopback for connect, wildcard for listen.
+AddrInfoPtr resolve_addresses(const std::string& host, uint16_t port, int flags)
+{
+    struct addrinfo hints{};
+    hints.ai_family           = AF_UNSPEC; // IPv4 and IPv6
+    hints.ai_socktype         = SOCK_STREAM;
+    hints.ai_flags            = flags;
+    struct addrinfo*  res     = nullptr;
+    const std::string service = std::to_string(port);
+    const char*       node    = host.empty() ? nullptr : host.c_str();
+    if (::getaddrinfo(node, service.c_str(), &hints, &res) != 0 || res == nullptr)
+        return nullptr;
+    return AddrInfoPtr(res);
+}
+
+// The port number of a bound sockaddr (for getsockname with an ephemeral port).
+uint16_t sockaddr_port(const struct sockaddr* sa)
+{
+    if (sa->sa_family == AF_INET)
+        return ntohs(reinterpret_cast<const struct sockaddr_in*>(sa)->sin_port);
+    if (sa->sa_family == AF_INET6)
+        return ntohs(reinterpret_cast<const struct sockaddr_in6*>(sa)->sin6_port);
+    return 0;
+}
 
 void apply_timeouts(int fd, int send_ms, int recv_ms)
 {
@@ -50,19 +92,6 @@ void apply_timeouts(int fd, int send_ms, int recv_ms)
         tv.tv_usec = static_cast<long>(recv_ms % 1000) * 1000;
         ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     }
-}
-
-// v1: localhost/"" -> loopback; otherwise an IPv4 literal only.
-bool resolve_v4(const std::string& host, struct sockaddr_in& addr)
-{
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    if (host.empty() || host == "localhost")
-    {
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        return true;
-    }
-    return ::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) == 1;
 }
 
 void send_all(int fd, const uint8_t* p, size_t n)
@@ -107,23 +136,26 @@ void recv_all(int fd, uint8_t* p, size_t n)
 
 TcpConnection TcpConnection::connect_to(const std::string& host, uint16_t port)
 {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0)
-        throw NetError(std::string("socket: ") + std::strerror(errno));
-    struct sockaddr_in addr{};
-    if (!resolve_v4(host, addr))
+    const AddrInfoPtr res = resolve_addresses(host, port, 0);
+    if (!res)
+        throw NetError(i18n::format(gettext("cannot resolve address: {0}"), host));
+
+    // Try every resolved address (IPv4 and IPv6) until one connects.
+    int last_errno = 0;
+    for (const addrinfo* ai = res.get(); ai != nullptr; ai = ai->ai_next)
     {
+        const int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0)
+        {
+            last_errno = errno;
+            continue;
+        }
+        if (::connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
+            return TcpConnection(fd);
+        last_errno = errno;
         ::close(fd);
-        throw NetError(i18n::format(gettext("cannot resolve address (v1: localhost/IPv4): {0}"), host));
     }
-    addr.sin_port = htons(port);
-    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
-    {
-        const int e = errno;
-        ::close(fd);
-        throw NetError(std::string("connect: ") + std::strerror(e));
-    }
-    return TcpConnection(fd);
+    throw NetError(i18n::format(gettext("cannot connect to {0}: {1}"), host, std::strerror(last_errno)));
 }
 
 TcpConnection::TcpConnection(int fd) : fd_(fd) {}
@@ -197,38 +229,37 @@ std::vector<uint8_t> TcpConnection::recv_frame() const
 
 TcpListener TcpListener::listen_on(const std::string& host, uint16_t port)
 {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0)
-        throw NetError(std::string("socket: ") + std::strerror(errno));
-    const int one = 1;
-    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    const AddrInfoPtr res = resolve_addresses(host, port, AI_PASSIVE);
+    if (!res)
+        throw NetError(i18n::format(gettext("cannot resolve address: {0}"), host));
 
-    struct sockaddr_in addr{};
-    if (!resolve_v4(host, addr))
+    // Bind+listen on the first resolved address that works. For an empty host
+    // this is the wildcard (all interfaces); pass "0.0.0.0"/"::"/"localhost"
+    // to choose explicitly.
+    int last_errno = 0;
+    for (const addrinfo* ai = res.get(); ai != nullptr; ai = ai->ai_next)
     {
+        const int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0)
+        {
+            last_errno = errno;
+            continue;
+        }
+        const int one = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (::bind(fd, ai->ai_addr, ai->ai_addrlen) == 0 && ::listen(fd, 16) == 0)
+        {
+            struct sockaddr_storage sa{};
+            socklen_t               slen   = sizeof(sa);
+            uint16_t                actual = port;
+            if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&sa), &slen) == 0)
+                actual = sockaddr_port(reinterpret_cast<struct sockaddr*>(&sa));
+            return TcpListener(fd, actual);
+        }
+        last_errno = errno;
         ::close(fd);
-        throw NetError(i18n::format(gettext("cannot resolve address (v1: localhost/IPv4): {0}"), host));
     }
-    addr.sin_port = htons(port);
-    if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0)
-    {
-        const int e = errno;
-        ::close(fd);
-        throw NetError(std::string("bind: ") + std::strerror(e));
-    }
-    if (::listen(fd, 16) < 0)
-    {
-        const int e = errno;
-        ::close(fd);
-        throw NetError(std::string("listen: ") + std::strerror(e));
-    }
-    // The actual port (matters when port=0 — ephemeral).
-    struct sockaddr_in bound{};
-    socklen_t          blen   = sizeof(bound);
-    uint16_t           actual = port;
-    if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&bound), &blen) == 0)
-        actual = ntohs(bound.sin_port);
-    return TcpListener(fd, actual);
+    throw NetError(i18n::format(gettext("cannot listen on {0}: {1}"), host, std::strerror(last_errno)));
 }
 
 TcpListener::TcpListener(int fd, uint16_t port) : fd_(fd), port_(port) {}

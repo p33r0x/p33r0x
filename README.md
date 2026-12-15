@@ -107,18 +107,18 @@ DESTDIR=$PWD/stage cmake --install build/release   # стадинг для па�
   затем `#include <crypto/gost.h>` — тот же стиль, что внутри проекта)
 - `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — каталоги переводов
-- `<bindir>/p2pctl` — консольный клиент (ниже)
+- `<bindir>/p33r0x-p2pctl` — консольный клиент (ниже)
 
-## CLI: p2pctl
+## CLI: p33r0x-p2pctl
 
-Консольный клиент фазы 1 (`cli/p2pctl`): прямое соединение двух узлов по TCP
+Консольный клиент фазы 1 (`p33r0x-p2pctl`): прямое соединение двух узлов по TCP
 с рукопожатием v1 и сквозным шифрованием. Устанавливается в `<bindir>`.
 
 ```sh
-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
-               [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
-               [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
+p33r0x-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
+                      [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
+p33r0x-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
+                      [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
 ```
 
 Аккаунт: зашифрованный контейнер (пароль через `--password` или запрос в
@@ -131,12 +131,12 @@ p2pctl connect [--identity FILE] [--password PW] [--plaintext]
 
 ```sh
 # терминал 1 — слушать
-p2pctl listen --port 5555 --yes
+p33r0x-p2pctl listen --port 5555 --yes
 # терминал 2 — подключиться и писать
-p2pctl connect --yes localhost 5555
+p33r0x-p2pctl connect --yes localhost 5555
 ```
 
-Русский интерфейс: `LANG=ru_RU.UTF-8 p2pctl ...` (каталоги из установки либо
+Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (каталоги из установки либо
 `--catalog-dir build/dev/po` для запусков из дерева сборки).
 
 ## Документация
@@ -178,7 +178,7 @@ cmake --build build/dev --target doc-ru  # только русский
     replay, TTL), реестр наборов `suite.h`;
   - `core/net` — TCP-фреймы;
   - `core/i18n` — локализация gettext (`po/ru.po`, 92 строки).
-- **CLI** `p2pctl` — `listen`/`connect`, TOFU-сверка отпечатка, зашифрованная
+- **CLI** `p33r0x-p2pctl` — `listen`/`connect`, TOFU-сверка отпечатка, зашифрованная
   и открытая идентичность, русская локализация; устанавливается в `<bindir>`.
 - **Качество** — 84 теста зелёные (dev/asan/tsan/release); clang-tidy: 0
   замечаний; документация EN+RU: 0 предупреждений.

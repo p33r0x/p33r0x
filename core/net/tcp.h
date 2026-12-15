@@ -17,16 +17,16 @@
 /**
  * \if RUSSIAN
  * \file
- * \brief TCP-транспорт v1.
+ * \brief TCP-транспорт.
  *
- * Фрейминг длины [u32 LE][payload], TcpConnection/TcpListener. Пока только
- * IPv4-литералы и loopback; IPv6/DNS — позже.
+ * Фрейминг длины [u32 LE][payload], TcpConnection/TcpListener. Адрес
+ * разрешается через getaddrinfo: имена хостов, IPv4 и IPv6.
  * \else
  * \file
- * \brief The v1 TCP transport.
+ * \brief The TCP transport.
  *
- * Length framing [u32 LE][payload], TcpConnection/TcpListener. IPv4
- * literals and loopback only for now; IPv6/DNS later.
+ * Length framing [u32 LE][payload], TcpConnection/TcpListener. Addresses are
+ * resolved via getaddrinfo: hostnames, IPv4 and IPv6.
  * \endif
  */
 #ifndef P33R0X_CORE_NET_TCP_H
@@ -67,13 +67,15 @@ inline constexpr size_t kMaxFrameSize = size_t{ 64 } * 1024 * 1024;
  * \if RUSSIAN
  * \brief TCP-соединение с фреймингом длины: [u32 LE length][payload].
  *
- * v1: только IPv4-литералы и "localhost"/"" (loopback); IPv6/DNS — позже.
+ * Адрес — имя хоста или IPv4/IPv6-литерал (разрешается через getaddrinfo;
+ * перебираются все адреса, подключение к первому доступному).
  * Move-only; владеет дескриптором сокета.
  * \else
  * \brief TCP connection with length framing: [u32 LE length][payload].
  *
- * v1: IPv4 literals and "localhost"/"" (loopback) only; IPv6/DNS later.
- * Move-only; owns the socket descriptor.
+ * The address is a hostname or an IPv4/IPv6 literal (resolved via
+ * getaddrinfo; all addresses are tried, connecting to the first reachable
+ * one). Move-only; owns the socket descriptor.
  * \endif
  */
 class TcpConnection

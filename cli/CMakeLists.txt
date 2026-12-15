@@ -14,15 +14,28 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://gnu.org>.
 
-# p2pctl — the console client (phase 1). Links the shared core library;
-# P33R0X_VERSION is baked in for --version.
-add_executable(p2pctl p2pctl.cpp)
-target_link_libraries(p2pctl PRIVATE p33r0x_core)
-target_compile_definitions(p2pctl PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+# p33r0x-p2pctl — the console client (phase 1). Links the shared core library;
+# P33R0X_VERSION is baked in for --version. The source stays p2pctl.cpp.
+add_executable(p33r0x-p2pctl p2pctl.cpp)
+target_link_libraries(p33r0x-p2pctl PRIVATE p33r0x_core)
+target_compile_definitions(p33r0x-p2pctl
+    PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(p2pctl PRIVATE -Wall -Wextra)
+    target_compile_options(p33r0x-p2pctl PRIVATE -Wall -Wextra)
 endif()
 
 # FHS installation: the executable goes to the system bindir.
-install(TARGETS p2pctl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS p33r0x-p2pctl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# p33r0x-seedgen — generate a DNS-seed manifest (hex) for a domain's TXT record.
+add_executable(p33r0x-seedgen seedgen.cpp)
+target_link_libraries(p33r0x-seedgen PRIVATE p33r0x_core)
+target_compile_definitions(p33r0x-seedgen
+    PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(p33r0x-seedgen PRIVATE -Wall -Wextra)
+endif()
+
+install(TARGETS p33r0x-seedgen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

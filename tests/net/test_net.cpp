@@ -24,6 +24,7 @@
 #include <gtest/gtest.h>
 
 #include <exception>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -213,6 +214,86 @@ TEST(Net, WrongPeerFingerprintRejectedOverTcp)
     ASSERT_TRUE(parse_resp(conn.recv_frame(), resp));
     const auto b_fp = id_b.fingerprint();
     EXPECT_THROW(initiator_finish(init, resp, id_a, epk_a, &b_fp), ProtocolError);
+}
+
+TEST(Net, HostnameResolutionLoopback)
+{
+    // "localhost" resolves via getaddrinfo (possibly to both families); the
+    // connect must iterate addresses and reach the IPv4 listener.
+    const TcpListener listener = TcpListener::listen_on("127.0.0.1", 0);
+    ASSERT_GT(listener.port(), 0);
+
+    std::exception_ptr server_error;
+    std::thread        server(
+            [&]
+            {
+                try
+                {
+                    const TcpConnection conn = listener.accept_one();
+                    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+                    const auto got = conn.recv_frame();
+                    conn.send_frame(got);
+                }
+                catch (...)
+                {
+                    server_error = std::current_exception();
+                }
+            });
+    const ThreadJoiner guard(server);
+
+    const TcpConnection conn = TcpConnection::connect_to("localhost", listener.port());
+    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+    conn.send_frame(testutil::bytes("via-hostname"));
+    EXPECT_EQ(conn.recv_frame(), testutil::bytes("via-hostname"));
+
+    server.join();
+    if (server_error)
+        std::rethrow_exception(server_error);
+}
+
+TEST(Net, IPv6Loopback)
+{
+    // IPv6 loopback ("::1"); skipped when the environment has no IPv6.
+    std::optional<TcpListener> listener;
+    bool                       available = true;
+    try
+    {
+        listener.emplace(TcpListener::listen_on("::1", 0));
+    }
+    catch (const NetError&)
+    {
+        available = false;
+    }
+    if (!available)
+        GTEST_SKIP() << "IPv6 loopback unavailable";
+    ASSERT_GT(listener->port(), 0);
+
+    std::exception_ptr server_error;
+    std::thread        server(
+            [&]
+            {
+                try
+                {
+                    const TcpConnection conn = listener->accept_one();
+                    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+                    const auto got = conn.recv_frame();
+                    conn.send_frame(got);
+                }
+                catch (...)
+                {
+                    server_error = std::current_exception();
+                }
+            });
+    const ThreadJoiner guard(server);
+
+    const TcpConnection conn = TcpConnection::connect_to("::1", listener->port());
+    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+    conn.send_frame(testutil::bytes("via-ipv6"));
+    EXPECT_EQ(conn.recv_frame(), testutil::bytes("via-ipv6"));
+
+    server.join();
+    if (server_error)
+        std::rethrow_exception(server_error);
 }
 
 } // namespace

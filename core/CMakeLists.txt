@@ -17,6 +17,10 @@
 add_library(p33r0x_core SHARED
     crypto/gost.cpp
     i18n.cpp
+    bootstrap/bootstrap.cpp
+    bootstrap/dns_seed.cpp
+    bootstrap/irc.cpp
+    bootstrap/mdns.cpp
     identity/keystore.cpp
     identity/identity.cpp
     identity/device_cert.cpp
@@ -26,10 +30,18 @@ add_library(p33r0x_core SHARED
     protocol/session.cpp
     protocol/suite.cpp
     net/tcp.cpp
+    net/dht_transport.cpp
+    dht/node_id.cpp
+    dht/routing_table.cpp
+    dht/record.cpp
+    dht/dht_node.cpp
 )
 
 target_include_directories(p33r0x_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(p33r0x_core PUBLIC OpenSSL::Crypto)
+# yaml-cpp parses the bootstrap config; it stays an implementation detail
+# (bootstrap.h exposes no yaml-cpp types), hence PRIVATE.
+target_link_libraries(p33r0x_core PRIVATE yaml-cpp::yaml-cpp)
 target_compile_features(p33r0x_core PUBLIC cxx_std_20)
 
 # Shared-library versioning: the file is libp33r0x_core.so.<VERSION>,

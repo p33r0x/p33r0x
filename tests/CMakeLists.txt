@@ -50,6 +50,56 @@ target_link_libraries(test_net PRIVATE p33r0x_core GTest::gtest
 target_include_directories(test_net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_net)
 
+# DHT foundation: NodeId (Streebog-256, Kademlia metrics) + k-bucket
+# routing table. Pure logic, no transport yet (phase 2a).
+add_executable(test_dht dht/test_dht.cpp)
+target_link_libraries(test_dht PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_dht PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_dht)
+
+# DHT-over-TCP transport: a real server on loopback driven by a client
+# TcpTransport (STORE / FIND_NODE / GET RPCs over real sockets).
+add_executable(test_dht_transport net/test_dht_transport.cpp)
+target_link_libraries(test_dht_transport PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_dht_transport PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_dht_transport)
+
+# Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
+add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
+target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_bootstrap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_bootstrap)
+
+# DNS-seed: manifest parsing (+ staleness), DNS TXT extraction, hex decoding
+# (all offline; the res_query fetch is verified against a real domain).
+add_executable(test_dns_seed bootstrap/test_dns_seed.cpp)
+target_link_libraries(test_dns_seed PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_dns_seed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_dns_seed)
+
+# IRC rendezvous: the pure !p33r0x-* message format (offline) and an
+# end-to-end irc_discover against a mock IRC bot on loopback (the live path
+# needs a real IRC server and is verified on the VPS).
+add_executable(test_irc bootstrap/test_irc.cpp)
+target_link_libraries(test_irc PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_irc PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_irc)
+
+# mDNS/LAN beacon: the pure packet format (offline) and end-to-end discover /
+# beacon-over-beacon over loopback multicast (the sandbox pins the interface
+# to 127.0.0.1; live LAN multicast is verified on a real host).
+add_executable(test_mdns bootstrap/test_mdns.cpp)
+target_link_libraries(test_mdns PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_mdns PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_mdns)
+
 # i18n: the gettext() fallback works with or without NLS;
 # the Russian-catalog test # needs the built po/ directory
 # (translations is in ALL).
