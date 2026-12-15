@@ -50,6 +50,21 @@ target_link_libraries(test_net PRIVATE p33r0x_core GTest::gtest
 target_include_directories(test_net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_net)
 
+# UDP datagram layer: loopback send/recv, timeout, ephemeral port, error path.
+add_executable(test_udp net/test_udp.cpp)
+target_link_libraries(test_udp PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_udp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_udp)
+
+# Reliable-UDP core: packet format + the ARQ state machine (crafted packets,
+# controlled time; no sockets).
+add_executable(test_udp_reliable net/test_udp_reliable.cpp)
+target_link_libraries(test_udp_reliable PRIVATE p33r0x_core GTest::gtest
+                           GTest::gtest_main)
+target_include_directories(test_udp_reliable PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_udp_reliable)
+
 # DHT foundation: NodeId (Streebog-256, Kademlia metrics) + k-bucket
 # routing table. Pure logic, no transport yet (phase 2a).
 add_executable(test_dht dht/test_dht.cpp)

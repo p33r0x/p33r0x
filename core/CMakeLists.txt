@@ -30,6 +30,8 @@ add_library(p33r0x_core SHARED
     protocol/session.cpp
     protocol/suite.cpp
     net/tcp.cpp
+    net/udp.cpp
+    net/udp_reliable.cpp
     net/dht_transport.cpp
     dht/node_id.cpp
     dht/routing_table.cpp
