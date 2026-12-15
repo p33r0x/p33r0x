@@ -154,13 +154,13 @@ struct HandshakeRespMsg
      * \brief Набор, выбранный респондентом из списка инициатора.
      *
      * Попадает в transcript_2, поэтому подпись B покрывает выбор — его
-     * нельзя подменить; инициатор проверяет suite ∈ suites из подписанного
+     * нельзя подменить; инициатор проверяет suite in suites из подписанного
      * transcript_1 (VERSIONING.md §4).
      * \else
      * \brief The suite the responder chose from the initiator's list.
      *
      * Part of transcript_2, so B's signature covers the choice — it cannot
-     * be swapped; the initiator checks suite ∈ suites from the signed
+     * be swapped; the initiator checks suite in suites from the signed
      * transcript_1 (VERSIONING.md §4).
      * \endif
      */
@@ -244,7 +244,7 @@ struct SessionKeys
 
 /**
  * \if RUSSIAN
- * \brief Транскрипт №1 (основа подписи A и KDF-соли).
+ * \brief Транскрипт #1 (основа подписи A и KDF-соли).
  *
  * transcript_1 = kHsInit || ver || ikpub_A || epkpub_A || nonce_A.
  * \else
@@ -257,7 +257,7 @@ std::vector<uint8_t> transcript_1(const HandshakeInitMsg& init);
 
 /**
  * \if RUSSIAN
- * \brief Транскрипт №2 (основа подписи B и KDF-соли).
+ * \brief Транскрипт #2 (основа подписи B и KDF-соли).
  *
  * transcript_2 = transcript_1 || sig_A || kHsResp || ver || ikpub_B ||
  * epkpub_B || nonce_B.

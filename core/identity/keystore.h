@@ -59,15 +59,15 @@ namespace p33r0x::identity
  * \brief Число итераций PBKDF2 по умолчанию.
  *
  * Хранится в контейнере — старые контейнеры остаются читаемыми, число можно
- * повышать. Бенчмарк на машине разработки (2026-12-09, x86_64): 10k ≈ 74 мс,
- * 100k ≈ 660 мс, 500k ≈ 3.4 с (HMAC-Streebog-512). 100k — компромисс между
+ * повышать. Бенчмарк на машине разработки (2026-12-09, x86_64): 10k ~ 74 мс,
+ * 100k ~ 660 мс, 500k ~ 3.4 с (HMAC-Streebog-512). 100k — компромисс между
  * стойкостью к перебору и задержкой разблокировки при старте.
  * \else
  * \brief Default PBKDF2 iteration count.
  *
  * Stored in the container — old containers stay readable and the count can
  * be raised later. Benchmark on the dev machine (2026-12-09, x86_64): 10k
- * ≈ 74 ms, 100k ≈ 660 ms, 500k ≈ 3.4 s (HMAC-Streebog-512). 100k is the
+ * ~ 74 ms, 100k ~ 660 ms, 500k ~ 3.4 s (HMAC-Streebog-512). 100k is the
  * trade-off between brute-force resistance and unlock latency at startup.
  * \endif
  */
