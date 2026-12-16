@@ -81,6 +81,15 @@ target_link_libraries(test_peer_addr PRIVATE p33r0x_core GTest::gtest
 target_include_directories(test_peer_addr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_peer_addr)
 
+# Rendezvous relay (PLAN 5.2 step B): message codec + server/client
+# integration over loopback (registration, address exchange, heartbeat,
+# unregistration, connection cap).
+add_executable(test_rendezvous net/test_rendezvous.cpp)
+target_link_libraries(test_rendezvous PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_rendezvous PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_rendezvous)
+
 # DHT foundation: NodeId (Streebog-256, Kademlia metrics) + k-bucket
 # routing table. Pure logic, no transport yet (phase 2a).
 add_executable(test_dht dht/test_dht.cpp)

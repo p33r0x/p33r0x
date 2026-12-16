@@ -39,3 +39,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 install(TARGETS p33r0x-seedgen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# Rendezvous relay daemon (PLAN 5.2 step B): peers register their identity
+# fingerprint + observed UDP address and exchange addresses on request.
+add_executable(p33r0x-relayd relayd.cpp)
+target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core)
+target_compile_definitions(p33r0x-relayd
+    PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(p33r0x-relayd PRIVATE -Wall -Wextra)
+endif()
+
+install(TARGETS p33r0x-relayd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

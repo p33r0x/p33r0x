@@ -35,6 +35,7 @@ add_library(p33r0x_core SHARED
     net/addr_echo.cpp
     net/nat_probe.cpp
     net/peer_addr.cpp
+    net/rendezvous.cpp
     net/dht_transport.cpp
     dht/node_id.cpp
     dht/routing_table.cpp
