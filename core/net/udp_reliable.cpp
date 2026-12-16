@@ -16,8 +16,10 @@
 
 #include "net/udp_reliable.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <random>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -121,6 +123,33 @@ bool decode_reliable_packet(std::span<const uint8_t> data, ReliablePacket& out)
     return false; // unknown type
 }
 
+std::vector<uint8_t> encode_punch(std::span<const uint8_t> fp32, uint64_t nonce)
+{
+    std::vector<uint8_t> pkt;
+    pkt.reserve(kPunchPacketSize);
+    pkt.push_back(static_cast<uint8_t>(ReliableType::Punch));
+    pkt.insert(pkt.end(), fp32.begin(), fp32.end());
+    for (int shift = 0; shift < 64; shift += 8)
+        pkt.push_back(static_cast<uint8_t>((nonce >> shift) & 0xff));
+    return pkt;
+}
+
+bool decode_punch(std::span<const uint8_t> data, PunchPacket& out)
+{
+    if (data.size() != kPunchPacketSize)
+        return false;
+    if (data[0] != static_cast<uint8_t>(ReliableType::Punch))
+        return false;
+    PunchPacket pp{};
+    std::copy(data.begin() + 1, data.begin() + 1 + 32, pp.fp.begin());
+    uint64_t nonce = 0;
+    for (std::size_t i = 0; i < 8; ++i)
+        nonce |= static_cast<uint64_t>(data[33 + i]) << (i * 8);
+    pp.nonce = nonce;
+    out      = pp; // trivially copyable: no move needed
+    return true;
+}
+
 // --- ReliableArq ---
 
 ReliableArq::ReliableArq(uint64_t rto_ms) : rto_ms_(rto_ms) {}
@@ -208,7 +237,7 @@ ReliableUdpConnection::ReliableUdpConnection(const std::string& local_host, uint
 ReliableUdpConnection::~ReliableUdpConnection()
 { close(); }
 
-void ReliableUdpConnection::connect(std::string peer_host, uint16_t peer_port)
+void ReliableUdpConnection::connect(std::string peer_host, uint16_t peer_port, const PunchOptions* punch)
 {
     bool expected = false;
     if (!connected_.compare_exchange_strong(expected, true))
@@ -217,7 +246,25 @@ void ReliableUdpConnection::connect(std::string peer_host, uint16_t peer_port)
     // these writes, so run() sees them.
     peer_host_ = std::move(peer_host);
     peer_port_ = peer_port;
-    thread_    = std::thread([this] { run(); });
+    if (punch != nullptr)
+    {
+        // Punch settings are written before the thread starts (the same
+        // happens-after reasoning as above).
+        punch_enabled_     = true;
+        own_fp_            = punch->own_fp;
+        peer_fp_           = punch->peer_fp;
+        punch_interval_ms_ = punch->interval_ms;
+        max_resp_per_sec_  = punch->max_responses_per_sec;
+        punch_deadline_    = now_ms() + punch->window_ms;
+        next_punch_ms_     = now_ms(); // first punch goes out immediately
+        std::random_device rd;
+        nonce_ = punch->nonce_base != 0 ? punch->nonce_base : (static_cast<uint64_t>(rd()) << 32) | rd();
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            punch_state_ = PunchState::Pending;
+        }
+    }
+    thread_ = std::thread([this] { run(); });
 }
 
 void ReliableUdpConnection::send(std::span<const uint8_t> data)
@@ -227,11 +274,17 @@ void ReliableUdpConnection::send(std::span<const uint8_t> data)
     if (data.size() > kMaxReliablePayload)
         throw std::invalid_argument("reliable UDP payload too large");
     std::vector<uint8_t> packet;
+    std::string          host;
+    uint16_t             port = 0;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         packet = arq_.prepare_send(data, now_ms());
+        // The path may change under punching (handle_punch updates it to the
+        // source of a received punch): copy it under the same lock.
+        host = peer_host_;
+        port = peer_port_;
     }
-    socket_.send_to(peer_host_, peer_port_, packet);
+    socket_.send_to(host, port, packet);
 }
 
 bool ReliableUdpConnection::recv(std::vector<uint8_t>& data, int timeout_ms)
@@ -271,6 +324,14 @@ void ReliableUdpConnection::run()
 {
     while (!stop_.load())
     {
+        // --- Punch emission window (PLAN 5.2) ---
+        if (punch_enabled_)
+        {
+            std::vector<uint8_t> punch_pkt;
+            if (punch_tick(punch_pkt))
+                send_outbound(punch_pkt); // best-effort: the current path
+        }
+
         std::vector<uint8_t> data;
         std::string          host;
         uint16_t             port    = 0;
@@ -286,31 +347,145 @@ void ReliableUdpConnection::run()
         const uint64_t now = now_ms();
         if (recv_ok)
         {
-            ReliablePacket pkt;
-            if (decode_reliable_packet(data, pkt))
+            if (!data.empty() && data[0] == static_cast<uint8_t>(ReliableType::Punch))
             {
-                std::vector<uint8_t> reply;
-                bool                 delivered = false;
+                handle_punch(data, host, port);
+            }
+            else
+            {
+                ReliablePacket pkt;
+                if (decode_reliable_packet(data, pkt))
                 {
-                    const std::lock_guard<std::mutex> lock(mutex_);
-                    reply     = arq_.process_received(pkt);
-                    delivered = arq_.has_delivered();
+                    std::vector<uint8_t> reply;
+                    bool                 delivered = false;
+                    {
+                        const std::lock_guard<std::mutex> lock(mutex_);
+                        reply     = arq_.process_received(pkt);
+                        delivered = arq_.has_delivered();
+                    }
+                    if (!reply.empty())
+                        send_outbound(reply); // best-effort ack
+                    if (delivered)
+                        cv_.notify_one();
                 }
-                if (!reply.empty())
-                    send_outbound(reply); // best-effort ack
-                if (delivered)
-                    cv_.notify_one();
             }
         }
-        // Best-effort retransmissions of anything past its RTO.
-        std::vector<std::vector<uint8_t>> retransmits;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            arq_.retransmit_due(now, retransmits);
-        }
-        for (const auto& p : retransmits)
-            send_outbound(p);
+        retransmit_pending(now);
     }
+}
+
+void ReliableUdpConnection::retransmit_pending(uint64_t now)
+{
+    // Best-effort retransmissions of anything past its RTO.
+    std::vector<std::vector<uint8_t>> retransmits;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        arq_.retransmit_due(now, retransmits);
+    }
+    for (const auto& p : retransmits)
+        send_outbound(p);
+}
+
+void ReliableUdpConnection::handle_punch(std::span<const uint8_t> data, const std::string& src_host, uint16_t src_port)
+{
+    PunchPacket pp;
+    if (!decode_punch(data, pp))
+        return; // malformed: ignore
+    if (pp.fp != peer_fp_)
+    {
+        // Alien fingerprint: not our peer (the pending-set filter). Do not
+        // redirect the path, do not answer.
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++punch_stats_.ignored_wrong_fp;
+        return;
+    }
+    const uint64_t       now = now_ms();
+    std::vector<uint8_t> reply;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++punch_stats_.punches_received;
+        // The datagram source is the authoritative path to the peer: its NAT
+        // created this mapping toward us (this is what matters for symmetric
+        // NATs, where the published hint maps elsewhere).
+        peer_host_ = src_host;
+        peer_port_ = src_port;
+        if (punch_state_ != PunchState::Punched)
+        {
+            punch_state_ = PunchState::Punched; // hole open, path confirmed
+            cv_.notify_all();
+        }
+        // Answer with a punch (rate-limited): keeps the peer's hole fresh.
+        if (now >= resp_window_start_ + 1000)
+        {
+            resp_window_start_ = now;
+            resp_count_        = 0;
+        }
+        if (resp_count_ < max_resp_per_sec_)
+        {
+            ++resp_count_;
+            ++punch_stats_.responses_sent;
+            reply = encode_punch(own_fp_, nonce_++);
+        }
+        else
+        {
+            ++punch_stats_.responses_dropped;
+        }
+    }
+    if (!reply.empty())
+        send_outbound(reply); // best-effort; the path is already updated
+}
+
+bool ReliableUdpConnection::punch_tick(std::vector<uint8_t>& pkt)
+{
+    const uint64_t                    now = now_ms();
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (now >= punch_deadline_)
+    {
+        // Window over: mark the failure (if still unanswered) and stop
+        // punching.
+        if (punch_state_ == PunchState::Pending)
+        {
+            punch_state_ = PunchState::Failed;
+            cv_.notify_all();
+        }
+        return false;
+    }
+    if (now < next_punch_ms_)
+    {
+        return false; // not yet time
+    }
+    // Punch for the whole window, also after Punched: keeps both holes fresh
+    // until the ARQ/handshake traffic takes over (the keepalive with jitter
+    // is the deferred job).
+    pkt            = encode_punch(own_fp_, nonce_++);
+    next_punch_ms_ = now + punch_interval_ms_;
+    ++punch_stats_.punches_sent;
+    return true;
+}
+
+PunchState ReliableUdpConnection::punch_state() const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return punch_state_;
+}
+
+PunchState ReliableUdpConnection::wait_punched(uint64_t timeout_ms)
+{
+    if (!punch_enabled_)
+        return PunchState::NotStarted;
+    std::unique_lock<std::mutex> lock(mutex_);
+    const auto ready = [this] { return punch_state_ != PunchState::Pending || stop_.load(); };
+    if (timeout_ms > 0)
+        cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), ready);
+    else
+        cv_.wait(lock, ready);
+    return punch_state_;
+}
+
+PunchStats ReliableUdpConnection::punch_stats() const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return punch_stats_;
 }
 
 } // namespace p33r0x::net

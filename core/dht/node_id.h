@@ -42,6 +42,13 @@
 #include <string>
 #include <string_view>
 
+namespace p33r0x::crypto
+{
+
+class KeyPair;
+
+} // namespace p33r0x::crypto
+
 namespace p33r0x::dht
 {
 
@@ -213,6 +220,40 @@ std::array<uint8_t, NodeId::kSize> xor_distance(const NodeId& a, const NodeId& b
  * \endif
  */
 bool closer_to(const NodeId& a, const NodeId& target, const NodeId& b);
+
+/**
+ * \if RUSSIAN
+ * \brief Вывести NodeId из открытого ключа идентичности (PLAN §5.2):
+ *        Стрибог-256 от доменного префикса "p33r0x/nodeid/v1" || pub_xy.
+ *
+ * Доменный префикс разделяет пространства ключей: NodeId идентичности не
+ * может случайно совпасть с ключом другой записи (например, сервиса имён,
+ * который хеширует имя тем же Стрибогом-256). `public_key_xy` — сырой
+ * открытый ключ x||y (128 байт, как ikpub в handshake). Бросает
+ * std::invalid_argument при неверном размере.
+ * \else
+ * \brief Derive a NodeId from an identity public key (PLAN §5.2):
+ *        Streebog-256 over the domain prefix "p33r0x/nodeid/v1" || pub_xy.
+ *
+ * The domain prefix separates key spaces: an identity NodeId cannot
+ * accidentally collide with another record's key (e.g. a name-service one,
+ * which hashes the name with the same Streebog-256). `public_key_xy` is the
+ * raw x||y public key (128 bytes, like ikpub in the handshake). Throws
+ * std::invalid_argument on a wrong size.
+ * \endif
+ */
+NodeId node_id_from_public_key(std::span<const uint8_t> public_key_xy);
+
+/**
+ * \if RUSSIAN
+ * \brief То же, что node_id_from_public_key(span), для пары ключей (берёт
+ *        pub_raw()).
+ * \else
+ * \brief Same as node_id_from_public_key(span), for a key pair (takes
+ *        pub_raw()).
+ * \endif
+ */
+NodeId node_id_from_public_key(const crypto::KeyPair& key);
 
 } // namespace p33r0x::dht
 

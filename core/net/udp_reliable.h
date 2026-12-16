@@ -57,6 +57,7 @@
 
 #include "net/udp.h"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -139,7 +140,19 @@ enum class ReliableType : uint8_t
      *        machine in v1, the type is reserved by the format.
      * \endif
      */
-    Keepalive = 3
+    Keepalive = 3,
+    /**
+     * \if RUSSIAN
+     * \brief Punch-датаграмма hole punching (PLAN §5.2): НЕ ARQ-пакет — без
+     *        seq/ack, разбирается отдельно (decode_punch). Занят тип, чтобы
+     *        случайный датаграммой с этим первым байтом не ушёл в ARQ.
+     * \else
+     * \brief A hole-punching datagram (PLAN §5.2): NOT an ARQ packet — no
+     *        seq/ack, parsed separately (decode_punch). The type is taken so
+     *        a stray datagram with this first byte cannot fall into the ARQ.
+     * \endif
+     */
+    Punch = 4
 };
 
 /**
@@ -230,6 +243,208 @@ std::vector<uint8_t> encode_reliable_keepalive();
  * \endif
  */
 bool decode_reliable_packet(std::span<const uint8_t> data, ReliablePacket& out);
+
+/**
+ * \if RUSSIAN
+ * \brief Размер punch-датаграммы: type(1) + fingerprint(32) + nonce(8) = 41.
+ * \else
+ * \brief The punch datagram size: type(1) + fingerprint(32) + nonce(8) = 41.
+ * \endif
+ */
+inline constexpr std::size_t kPunchPacketSize = 41;
+
+/**
+ * \if RUSSIAN
+ * \brief Разобранная punch-датаграмма.
+ * \else
+ * \brief A parsed punch datagram.
+ * \endif
+ */
+struct PunchPacket
+{
+    /**
+     * \if RUSSIAN
+     * \brief Отпечаток идентичности отправителя (32 байта): фильтр
+     *        «нашего» пира до аутентификации.
+     * \else
+     * \brief The sender's identity fingerprint (32 bytes): the "our peer"
+     *        filter before authentication.
+     * \endif
+     */
+    std::array<uint8_t, 32> fp{};
+    /**
+     * \if RUSSIAN
+     * rief Монотонный номер punch-пакета отправителя
+     * (уникальность/ диагностика, не защита).
+     * \else
+     * \brief The sender's monotonic punch number (uniqueness/diagnostics,
+     *        not protection).
+     * \endif
+     */
+    uint64_t nonce = 0;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Собрать punch-датаграмму `[Punch][fp][nonce u64 LE]`.
+ * \else
+ * \brief Build a punch datagram `[Punch][fp][nonce u64 LE]`.
+ * \endif
+ */
+std::vector<uint8_t> encode_punch(std::span<const uint8_t> fp32, uint64_t nonce);
+
+/**
+ * \if RUSSIAN
+ * \brief Разобрать punch-датаграмму. Ложь при размере != kPunchPacketSize или
+ *        первом байте != Punch; `out` не меняется при ошибке.
+ * \else
+ * \brief Parse a punch datagram. False if the size != kPunchPacketSize or the
+ *        first byte != Punch; `out` is left unchanged on error.
+ * \endif
+ */
+bool decode_punch(std::span<const uint8_t> data, PunchPacket& out);
+
+/**
+ * \if RUSSIAN
+ * \brief Параметры hole punching для connect() (PLAN §5.2).
+ * \else
+ * \brief Hole-punching parameters for connect() (PLAN §5.2).
+ * \endif
+ */
+struct PunchOptions
+{
+    /**
+     * \if RUSSIAN
+     * \brief Наш отпечаток идентичности: передаётся в punch-датаграммах,
+     *        чтобы пир отфильтровал «чужие» punchи.
+     * \else
+     * \brief Our identity fingerprint: carried in punch datagrams so the
+     *        peer filters out "alien" punches.
+     * \endif
+     */
+    std::array<uint8_t, 32> own_fp{};
+    /**
+     * \if RUSSIAN
+     * \brief Отпечаток пира, к которому подключаемся: входящие punchи с
+     *        другим отпечатком игнорируются (фильтр pending-set).
+     * \else
+     * \brief The fingerprint of the peer we connect to: incoming punches
+     *        with a different fingerprint are ignored (the pending-set
+     *        filter).
+     * \endif
+     */
+    std::array<uint8_t, 32> peer_fp{};
+    /**
+     * \if RUSSIAN
+     * \brief Окно punchинга, мс: пока не истекло, шлём punchи через
+     *        interval_ms — в том числе после успеха (дырки остаются свежими,
+     *        пока трафик не взял на себя ARQ/handshake). По истечении без
+     *        ответа пира — PunchState::Failed.
+     * \else
+     * \brief The punching window, ms: while it has not expired, punches are
+     *        sent every interval_ms — also after success (the holes stay
+     *        fresh until the ARQ/handshake traffic takes over). After it
+     *        expires with no peer answer — PunchState::Failed.
+     * \endif
+     */
+    uint32_t window_ms = 3000;
+    /**
+     * \if RUSSIAN
+     * \brief Интервал между punch-датаграммами, мс.
+     * \else
+     * \brief The interval between punch datagrams, ms.
+     * \endif
+     */
+    uint32_t interval_ms = 150;
+    /**
+     * \if RUSSIAN
+     * \brief Ограничение скорости ответных punchей в секунду (защита от
+     *        флуда punchами с правильным отпечатком).
+     * \else
+     * \brief The rate limit of reply punches per second (protection against
+     *        a flood of punches carrying the right fingerprint).
+     * \endif
+     */
+    uint32_t max_responses_per_sec = 20;
+    /**
+     * \if RUSSIAN
+     * \brief Начальный номер nonce (0 — случайный). Только для тестов.
+     * \else
+     * \brief The initial nonce (0 — random). Tests only.
+     * \endif
+     */
+    uint64_t nonce_base = 0;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Состояние hole punching соединения.
+ * \else
+ * \brief The hole-punching state of a connection.
+ * \endif
+ */
+enum class PunchState : uint8_t
+{
+    /**
+     * \if RUSSIAN
+     * \brief Punchинг не запрашивался (connect() без PunchOptions).
+     * \else
+     * \brief Punching was not requested (connect() without PunchOptions).
+     * \endif
+     */
+    NotStarted,
+    /**
+     * \if RUSSIAN
+     * \brief Идёт: punchи шлются/принимаются, ответа пира ещё не было.
+     * \else
+     * \brief In progress: punches are sent/received, the peer's answer has
+     *        not arrived yet.
+     * \endif
+     */
+    Pending,
+    /**
+     * \if RUSSIAN
+     * \brief Успех: получен punch от пира (или первый ARQ-пакет) — NAT-
+     *        отверстие открыто, путь к пиру подтверждён.
+     * \else
+     * \brief Success: a punch from the peer arrived (or the first ARQ
+     *        packet) — the NAT hole is open, the path to the peer is
+     *        confirmed.
+     * \endif
+     */
+    Punched,
+    /**
+     * \if RUSSIAN
+     * \brief Неудача: окно истекло, ответа пира не было. Решение о
+     *        повторе/релее — за вызывающим.
+     * \else
+     * \brief Failure: the window expired with no peer answer. The retry/
+     *        relay decision is up to the caller.
+     * \endif
+     */
+    Failed
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Счётчики punchинга (для статистики успеха >= 70%, PLAN §5.2).
+ * \else
+ * \brief Punching counters (for the >= 70% success statistics, PLAN §5.2).
+ * \endif
+ */
+struct PunchStats
+{
+    /** \if RUSSIAN \brief Отправлено punch-датаграмм. \else \brief Punch datagrams sent. \endif */
+    uint64_t punches_sent = 0;
+    /** \if RUSSIAN \brief Принято punchей с верным отпечатком пира. \else \brief Punches received with the peer's right fingerprint. \endif */
+    uint64_t punches_received = 0;
+    /** \if RUSSIAN \brief Отправлено ответных punchей. \else \brief Reply punches sent. \endif */
+    uint64_t responses_sent = 0;
+    /** \if RUSSIAN \brief Ответных punchей отброшено rate-limit'ом. \else \brief Reply punches dropped by the rate limit. \endif */
+    uint64_t responses_dropped = 0;
+    /** \if RUSSIAN \brief Punchей с чужим отпечатком проигнорировано. \else \brief Punches with an alien fingerprint ignored. \endif */
+    uint64_t ignored_wrong_fp = 0;
+};
 
 /**
  * \if RUSSIAN
@@ -448,16 +663,29 @@ private:
  * ретрансмиссии по таймеру). `send()`/`recv()` — надёжные сообщения (recv
  * сдаёт строго по порядку). Не копируется и не перемещается (владеет сокетом
  * и потоком); деструктор останавливает поток.
+ *
+ * Hole punching (PLAN §5.2): `connect()` с PunchOptions на ТОМ ЖЕ сокете
+ * шлёт punch-датаграммы пирy в окне времени и принимает его punchи; источник
+ * принятого punchа становится авторитетным адресом пира (важно для
+ * симметричных NAT). ARQ работает параллельно: ретрансмиссии догонят,
+ * если пир начал ARQ поздно. Успех/неудача — wait_punched()/punch_state().
  * \else
  * \brief A connection-oriented reliable-UDP channel between a local node
  *        and one peer (PLAN §5.1): reliable message delivery over
  *        datagrams.
  *
- * TCP-like model: the constructor binds the local socket, `connect()` sets the
- * peer and starts the background thread (receive + acks + reordering +
+ * TCP-like model: the constructor binds the local socket, `connect()` sets
+ * the peer and starts the background thread (receive + acks + reordering +
  * retransmissions on a timer). `send()`/`recv()` are reliable messages (recv
  * delivers strictly in order). Non-copyable and non-movable (owns the socket
  * and thread); the destructor stops the thread.
+ *
+ * Hole punching (PLAN §5.2): `connect()` with PunchOptions sends punch
+ * datagrams to the peer on the SAME socket for a time window and receives
+ * its punches; the source of a received punch becomes the authoritative
+ * peer address (matters for symmetric NATs). The ARQ runs in parallel:
+ * retransmissions catch up if the peer starts its ARQ late. Success/failure
+ * — wait_punched()/punch_state().
  * \endif
  */
 class ReliableUdpConnection
@@ -506,12 +734,23 @@ public:
      * \if RUSSIAN
      * \brief Задать пира и запустить фоновый поток. Бросает std::logic_error,
      *        если соединение уже установлено. Вызывается до send()/recv().
+     *
+     * `punch` (необязательно) — параметры hole punching (PLAN §5.2): в окне
+     * window_ms поток шлёт punch-датаграммы на peer_host:peer_port и
+     * принимает punchи пира; статус — wait_punched()/punch_state(). Без
+     * punch — обычное соединение (punch_state() == NotStarted).
      * \else
      * \brief Set the peer and start the background thread. Throws
      *        std::logic_error if already connected. Call before send()/recv().
+     *
+     * `punch` (optional) — hole-punching parameters (PLAN §5.2): for the
+     * window_ms window the thread sends punch datagrams to
+     * peer_host:peer_port and receives the peer's punches; the status —
+     * wait_punched()/punch_state(). Without punch — a plain connection
+     * (punch_state() == NotStarted).
      * \endif
      */
-    void connect(std::string peer_host, uint16_t peer_port);
+    void connect(std::string peer_host, uint16_t peer_port, const PunchOptions* punch = nullptr);
 
     /**
      * \if RUSSIAN
@@ -550,14 +789,51 @@ public:
 
     /**
      * \if RUSSIAN
-     * rief Остановить соединение: флаг + пробуждение recv() +
-     * ожидание потока + закрытие сокета. Идемпотентно.
+     * \brief Остановить соединение: флаг + пробуждение recv() +
+     *        ожидание потока + закрытие сокета. Идемпотентно.
      * \else
      * \brief Stop the connection: a flag + wake recv() + join the thread +
      *        close the socket. Idempotent.
      * \endif
      */
     void close();
+
+    /**
+     * \if RUSSIAN
+     * \brief Текущее состояние punchинга (без блокировки дольше мьютекса).
+     *        NotStarted, если connect() был без PunchOptions.
+     * \else
+     * \brief The current punching state (no blocking beyond the mutex).
+     *        NotStarted if connect() was called without PunchOptions.
+     * \endif
+     */
+    PunchState punch_state() const;
+
+    /**
+     * \if RUSSIAN
+     * \brief Ждать завершения punchинга: пока состояние Pending и не истёк
+     *        timeout_ms. Возвращает состояние на момент выхода (Punched /
+     *        Failed / Pending по таймауту). Без PunchOptions — сразу
+     *        NotStarted. Деструктор/close() тоже пробуждают (Pending или
+     *        Failed — по состоянию).
+     * \else
+     * \brief Wait for the punching to finish: while the state is Pending and
+     *        timeout_ms has not expired. Returns the state on exit (Punched /
+     *        Failed / Pending on timeout). Without PunchOptions — immediately
+     *        NotStarted. The destructor/close() also wake it (Pending or
+     *        Failed — per the state).
+     * \endif
+     */
+    PunchState wait_punched(uint64_t timeout_ms);
+
+    /**
+     * \if RUSSIAN
+     * \brief Счётчики punchинга (статистика успеха, PLAN §5.2).
+     * \else
+     * \brief The punching counters (success statistics, PLAN §5.2).
+     * \endif
+     */
+    PunchStats punch_stats() const;
 
 private:
     /**
@@ -577,8 +853,8 @@ private:
 
     /**
      * \if RUSSIAN
-     * rief Отправить пакет пирy; false при ошибке сокета (без
-     * исключения — вызывающий трактует это как best-effort).
+     * \brief Отправить пакет пирy; false при ошибке сокета (без
+     *        исключения — вызывающий трактует это как best-effort).
      * \else
      * \brief Send a packet to the peer; false on a socket error (no exception
      *        — the caller treats it as best-effort).
@@ -587,13 +863,71 @@ private:
     bool send_outbound(std::span<const uint8_t> data);
 
     /**
+     * \if RUSSIAN
+     * \brief Обработать принятый punch-датаграмм (вызывается из run()).
+     *
+     * Чужой отпечаток — проигнорировать. Свой: обновить цель соединения на
+     * источник датаграммы (авторитетный адрес пира), ответить punchем (с
+     * rate-limit), пометить Punched. Путь к пиру меняется под мьютексом.
+     * \else
+     * \brief Handle a received punch datagram (called from run()).
+     *
+     * An alien fingerprint — ignore. Ours: update the connection target to
+     * the datagram source (the authoritative peer address), answer with a
+     * punch (rate-limited), mark Punched. The path to the peer changes
+     * under the mutex.
+     * \endif
+     */
+    void handle_punch(std::span<const uint8_t> data, const std::string& src_host, uint16_t src_port);
+
+    /**
+     * \if RUSSIAN
+     * \brief Один такт окна punchинга (PLAN §5.2): если окно открыто и пришёл
+     *        срок — заполнить pkt следующим punchем. По истечении окна без
+     *        ответа пира — пометить Failed. Возвращает true, если pkt
+     *        заполнен (вызывающий отправляет его best-effort).
+     * \else
+     * \brief One tick of the punching window (PLAN §5.2): if the window is
+     *        open and it is time — fill pkt with the next punch. On the
+     *        window expiring with no peer answer — mark Failed. Returns true
+     *        when pkt was filled (the caller sends it best-effort).
+     * \endif
+     */
+    bool punch_tick(std::vector<uint8_t>& pkt);
+
+    /**
+     * \if RUSSIAN
+     * \brief Best-effort ретрансмиссия всего, что просрочило RTO (вызывается
+     *        из run()).
+     * \else
+     * \brief Best-effort retransmission of anything past its RTO (called from
+     *        run()).
+     * \endif
+     */
+    void retransmit_pending(uint64_t now);
+
+    /**
      * \if RUSSIAN \brief Локальный UDP-сокет. \else \brief The local UDP socket. \endif */
     UdpSocket socket_;
     /**
-     * \if RUSSIAN \brief Хост пира (задаётся в connect()). \else \brief The peer host (set in connect()). \endif */
+     * \if RUSSIAN
+     * \brief Хост пира (connect(); может обновляться handle_punch на источник
+     *        принятых punchей; под мьютексом).
+     * \else
+     * \brief The peer host (connect(); may be updated by handle_punch to the
+     *        source of received punches; under the mutex).
+     * \endif
+     */
     std::string peer_host_;
     /**
-     * \if RUSSIAN \brief Порт пира (задаётся в connect()). \else \brief The peer port (set in connect()). \endif */
+     * \if RUSSIAN
+     * \brief Порт пира (connect(); может обновляться handle_punch; под
+     *        мьютексом).
+     * \else
+     * \brief The peer port (connect(); may be updated by handle_punch; under
+     *        the mutex).
+     * \endif
+     */
     uint16_t peer_port_ = 0;
     /**
      * \if RUSSIAN \brief ARQ-машина соединения. \else \brief The connection's ARQ machine. \endif */
@@ -611,8 +945,128 @@ private:
      * \if RUSSIAN \brief Мьютекс: arq_ + сигнал доставки (пишет поток, читает recv()). \else \brief The mutex: arq_ + the delivery signal (the thread writes, recv() reads). \endif */
     mutable std::mutex mutex_;
     /**
-     * \if RUSSIAN \brief Уведомляет recv() о новом сообщении или остановке. \else \brief Wakes recv() on a new message or a stop. \endif */
+     * \if RUSSIAN
+     * \brief Уведомляет recv() о новом сообщении или остановке; также
+     *        wait_punched() о смене состояния punchинга.
+     * \else
+     * \brief Wakes recv() on a new message or a stop; also wait_punched() on
+     *        a punching state change.
+     * \endif
+     */
     std::condition_variable cv_;
+
+    // --- Hole punching (PLAN 5.2) ---
+
+    /**
+     * \if RUSSIAN
+     * \brief Запрошен ли punchинг (connect() с PunchOptions); после
+     *        connect() не меняется.
+     * \else
+     * \brief Is punching requested (connect() with PunchOptions); not
+     *        changed after connect().
+     * \endif
+     */
+    bool punch_enabled_ = false;
+    /**
+     * \if RUSSIAN
+     * \brief Наш отпечаток (PunchOptions::own_fp); после connect() не
+     *        меняется.
+     * \else
+     * \brief Our fingerprint (PunchOptions::own_fp); not changed after
+     *        connect().
+     * \endif
+     */
+    std::array<uint8_t, 32> own_fp_{};
+    /**
+     * \if RUSSIAN
+     * \brief Отпечаток пира-фильтр (PunchOptions::peer_fp); после connect()
+     *        не меняется.
+     * \else
+     * \brief The peer fingerprint filter (PunchOptions::peer_fp); not
+     *        changed after connect().
+     * \endif
+     */
+    std::array<uint8_t, 32> peer_fp_{};
+    /**
+     * \if RUSSIAN
+     * \brief Интервал между punchами, мс; после connect() не меняется.
+     * \else
+     * \brief The interval between punches, ms; not changed after connect().
+     * \endif
+     */
+    uint32_t punch_interval_ms_ = 150;
+    /**
+     * \if RUSSIAN
+     * \brief Rate-limit ответных punchей в секунду; после connect() не
+     *        меняется.
+     * \else
+     * \brief The reply-punch rate limit per second; not changed after
+     *        connect().
+     * \endif
+     */
+    uint32_t max_resp_per_sec_ = 20;
+    /**
+     * \if RUSSIAN
+     * \brief Дедлайн окна punchинга (монотонные мс): пишет connect(),
+     *        читает run().
+     * \else
+     * \brief The punching window deadline (monotonic ms): written by
+     *        connect(), read by run().
+     * \endif
+     */
+    uint64_t punch_deadline_ = 0;
+    /**
+     * \if RUSSIAN
+     * \brief Ближайший момент отправки punchа (монотонные мс); только run().
+     * \else
+     * \brief The next punch send time (monotonic ms); run() only.
+     * \endif
+     */
+    uint64_t next_punch_ms_ = 0;
+    /**
+     * \if RUSSIAN
+     * \brief Текущий номер nonce; только run().
+     * \else
+     * \brief The current nonce; run() only.
+     * \endif
+     */
+    uint64_t nonce_ = 0;
+    /**
+     * \if RUSSIAN
+     * \brief Начало текущего секундного окна rate-limit (монотонные мс);
+     *        только run().
+     * \else
+     * \brief The start of the current rate-limit second window (monotonic
+     *        ms); run() only.
+     * \endif
+     */
+    uint64_t resp_window_start_ = 0;
+    /**
+     * \if RUSSIAN
+     * \brief Ответных punchей в текущем окне rate-limit; только run().
+     * \else
+     * \brief Reply punches in the current rate-limit window; run() only.
+     * \endif
+     */
+    uint32_t resp_count_ = 0;
+    /**
+     * \if RUSSIAN
+     * \brief Состояние punchинга (под мьютексом; пишет run(), читает
+     *        wait_punched()/punch_state()).
+     * \else
+     * \brief The punching state (under the mutex; written by run(), read by
+     *        wait_punched()/punch_state()).
+     * \endif
+     */
+    PunchState punch_state_ = PunchState::NotStarted;
+    /**
+     * \if RUSSIAN
+     * \brief Счётчики punchинга (под мьютексом; пишет run()).
+     * \else
+     * \brief The punching counters (under the mutex; written by run()).
+     * \endif
+     */
+    PunchStats punch_stats_;
 };
 
 } // namespace p33r0x::net

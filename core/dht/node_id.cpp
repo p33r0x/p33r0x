@@ -124,4 +124,33 @@ std::array<uint8_t, NodeId::kSize> xor_distance(const NodeId& a, const NodeId& b
 bool closer_to(const NodeId& a, const NodeId& target, const NodeId& b)
 { return xor_distance(a, target) < xor_distance(b, target); }
 
+namespace
+{
+
+// Domain separator for identity-derived NodeIds (PLAN §5.2). Versioned so a
+// future derivation change cannot silently reinterpret existing IDs.
+constexpr std::string_view kNodeIdDomain = "p33r0x/nodeid/v1";
+
+// Raw x||y public key size: 512-bit curve -> 64 + 64 bytes (as in handshake).
+constexpr std::size_t kPublicKeyXySize = 128;
+
+} // namespace
+
+NodeId node_id_from_public_key(std::span<const uint8_t> public_key_xy)
+{
+    if (public_key_xy.size() != kPublicKeyXySize)
+        throw std::invalid_argument("node_id_from_public_key: need raw x||y of 128 bytes");
+    std::vector<uint8_t> input;
+    input.reserve(kNodeIdDomain.size() + public_key_xy.size());
+    input.insert(input.end(), kNodeIdDomain.begin(), kNodeIdDomain.end());
+    input.insert(input.end(), public_key_xy.begin(), public_key_xy.end());
+    return NodeId::from_data(std::span<const uint8_t>(input.data(), input.size()));
+}
+
+NodeId node_id_from_public_key(const crypto::KeyPair& key)
+{
+    const std::vector<uint8_t> pub = key.pub_raw();
+    return node_id_from_public_key(std::span<const uint8_t>(pub.data(), pub.size()));
+}
+
 } // namespace p33r0x::dht

@@ -58,12 +58,28 @@ target_include_directories(test_udp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_udp)
 
 # Reliable-UDP core: packet format + the ARQ state machine (crafted packets,
-# controlled time; no sockets).
+# controlled time; no sockets) + hole punching (loopback connections).
 add_executable(test_udp_reliable net/test_udp_reliable.cpp)
 target_link_libraries(test_udp_reliable PRIVATE p33r0x_core GTest::gtest
                            GTest::gtest_main)
 target_include_directories(test_udp_reliable PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_udp_reliable)
+
+# addr-echo (STUN-like observed-address service) + NAT probe: loopback
+# server/client round-trip, malformed handling, cone/symmetric classification.
+add_executable(test_addr_echo net/test_addr_echo.cpp)
+target_link_libraries(test_addr_echo PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_addr_echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_addr_echo)
+
+# Peer address records in the DHT: value encode/decode, signed publication,
+# lookup with signature + expiry checks.
+add_executable(test_peer_addr net/test_peer_addr.cpp)
+target_link_libraries(test_peer_addr PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_peer_addr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_peer_addr)
 
 # DHT foundation: NodeId (Streebog-256, Kademlia metrics) + k-bucket
 # routing table. Pure logic, no transport yet (phase 2a).
