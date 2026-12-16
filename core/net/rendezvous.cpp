@@ -329,8 +329,10 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
 {
     conn.set_timeouts(static_cast<int>(opts_.io_timeout_ms), static_cast<int>(opts_.io_timeout_ms));
     live_connections_.fetch_add(1);
-    std::array<uint8_t, 32> my_fp{};
-    bool                    registered = false;
+    // Every fingerprint this connection registers (a client normally
+    // registers one, but the protocol allows more): on disconnect ALL of
+    // them are erased (owner-guarded), not just the last one.
+    std::vector<std::array<uint8_t, 32>> conn_fps;
     while (running_.load())
     {
         pollfd pfd{};
@@ -358,7 +360,7 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
             continue;
         try
         {
-            dispatch_frame(conn, frame, conn_id, my_fp, registered);
+            dispatch_frame(conn, frame, conn_id, conn_fps);
         }
         catch (const NetError&)
         {
@@ -367,11 +369,12 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
     }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (registered)
+        // Erase every registration this connection owns. A newer registration
+        // (another connection) may have replaced an entry — the owner check
+        // skips it, so we never erase someone else's record.
+        for (const auto& fp : conn_fps)
         {
-            // Erase the registration only while this connection still owns
-            // it (a newer registration may have replaced it).
-            const auto it = registrations_.find(my_fp);
+            const auto it = registrations_.find(fp);
             if (it != registrations_.end() && it->second.owner == conn_id)
                 registrations_.erase(it);
         }
@@ -381,15 +384,14 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
     conn.close();
 }
 
-void RendezvousServer::dispatch_frame(TcpConnection&           conn,
-                                      std::span<const uint8_t> frame,
-                                      std::size_t              conn_id,
-                                      std::array<uint8_t, 32>& my_fp,
-                                      bool&                    registered)
+void RendezvousServer::dispatch_frame(TcpConnection&                  conn,
+                                      std::span<const uint8_t>        frame,
+                                      std::size_t                     conn_id,
+                                      std::vector<std::array<uint8_t, 32>>& conn_fps)
 {
     switch (frame[0])
     {
-        case kRvRegister: handle_register(conn, frame, conn_id, my_fp, registered); break;
+        case kRvRegister: handle_register(conn, frame, conn_id, conn_fps); break;
         case kRvRendezvousReq: handle_rendezvous_req(conn, frame); break;
         case kRvPing:
             // The send throws if the peer vanished; handle_connection ends
@@ -400,15 +402,21 @@ void RendezvousServer::dispatch_frame(TcpConnection&           conn,
     }
 }
 
-void RendezvousServer::handle_register(TcpConnection&           conn,
-                                       std::span<const uint8_t> frame,
-                                       std::size_t              conn_id,
-                                       std::array<uint8_t, 32>& my_fp,
-                                       bool&                    registered)
+void RendezvousServer::handle_register(TcpConnection&                     conn,
+                                       std::span<const uint8_t>           frame,
+                                       std::size_t                        conn_id,
+                                       std::vector<std::array<uint8_t, 32>>& conn_fps)
 {
     RegisterMsg msg;
     if (!decode_register(frame, msg))
         return; // malformed: ignore the frame
+    // Per-connection cap on DISTINCT fingerprints (memory-exhaustion guard):
+    // re-registering an already-registered fingerprint is allowed (overwrite,
+    // no growth); a NEW fingerprint beyond the cap is ignored.
+    const bool already =
+        std::find(conn_fps.begin(), conn_fps.end(), msg.fp) != conn_fps.end();
+    if (!already && conn_fps.size() >= kMaxRegistrationsPerConnection)
+        return; // cap reached for a new fingerprint
     std::string tcp_host;
     uint16_t    tcp_port = 0;
     static_cast<void>(observed_peer_address(conn, tcp_host, tcp_port));
@@ -424,8 +432,8 @@ void RendezvousServer::handle_register(TcpConnection&           conn,
         const std::lock_guard<std::mutex> lock(mutex_);
         registrations_[msg.fp] = std::move(reg);
     }
-    my_fp      = msg.fp;
-    registered = true;
+    if (!already)
+        conn_fps.push_back(msg.fp);
     conn.send_frame(encode_register_ok(tcp_host, tcp_port)); // throws if the peer vanished
 }
 

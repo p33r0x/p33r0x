@@ -276,6 +276,39 @@ TEST(Rendezvous, DisconnectUnregisters)
     EXPECT_TRUE(wait_registrations(server, 0));
 }
 
+TEST(Rendezvous, MultiFpDisconnectUnregistersAll)
+{
+    const net::RendezvousServer server("127.0.0.1", 0);
+    {
+        net::RendezvousClient a("127.0.0.1", server.port());
+        std::string           host;
+        uint16_t              port = 0;
+        // One connection registers three distinct fingerprints.
+        ASSERT_TRUE(a.register_peer(fp_pattern(0x01), nullptr, host, port, 2000));
+        ASSERT_TRUE(a.register_peer(fp_pattern(0x02), nullptr, host, port, 2000));
+        ASSERT_TRUE(a.register_peer(fp_pattern(0x03), nullptr, host, port, 2000));
+        EXPECT_EQ(server.registration_count(), 3u);
+    } // the client is destroyed: the connection closes
+    // ALL three registrations must be gone — not just the last one (the
+    // registration-leak guard: a connection erases every fingerprint it owns).
+    EXPECT_TRUE(wait_registrations(server, 0));
+}
+
+TEST(Rendezvous, RegistrationCapPerConnection)
+{
+    const net::RendezvousServer server("127.0.0.1", 0);
+    net::RendezvousClient       a("127.0.0.1", server.port());
+    std::string                 host;
+    uint16_t                    port = 0;
+    // Register more distinct fingerprints than the per-connection cap: the
+    // excess must be ignored (memory-exhaustion guard). The ignored ones get
+    // no REGISTER_OK, so register_peer times out (false) — a short timeout
+    // keeps the test quick.
+    for (uint8_t i = 0; i < net::kMaxRegistrationsPerConnection + 5; ++i)
+        static_cast<void>(a.register_peer(fp_pattern(i), nullptr, host, port, 200));
+    EXPECT_EQ(server.registration_count(), net::kMaxRegistrationsPerConnection);
+}
+
 TEST(Rendezvous, ConnectionCapDropsExcess)
 {
     net::RendezvousServerOptions opts;

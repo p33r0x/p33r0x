@@ -354,6 +354,25 @@ struct RendezvousServerOptions
 
 /**
  * \if RUSSIAN
+ * \brief Максимум РАЗЛИЧНЫХ отпечатков, которые одно соединение может
+ *        зарегистрировать (защита от исчерпания памяти). Легитимный клиент
+ *        регистрирует свой один отпечаток (перерегистрации переиспользуют
+ *        его); кап ограничивает вредоносного клиента, флудящего REGISTER с
+ *        случайными отпечатками на одном соединении. Вместе с
+ *        max_connections ограничивает таблицу регистраций.
+ * \else
+ * \brief The maximum number of DISTINCT fingerprints one connection may
+ *        register (a memory-exhaustion guard). A legitimate client registers
+ *        its own single fingerprint (re-registrations reuse it); the cap
+ *        bounds a malicious client flooding REGISTER with random
+ *        fingerprints on one connection. Together with max_connections it
+ *        bounds the registration table.
+ * \endif
+ */
+inline constexpr std::size_t kMaxRegistrationsPerConnection = 16;
+
+/**
+ * \if RUSSIAN
  * \brief Rendezvous-сервер (intro point): принимает постоянные соединения
  *        пиров, хранит регистрации, отвечает на запросы адресов.
  *
@@ -560,8 +579,8 @@ private:
      *        удалении записи при выходе.
      * \else
      * \brief Handling one connection: the REGISTER/REQ/PING loop until the
-     *        peer disconnects or the server stops; on exit — erasing the
-     *        registration if it is still owned by this connection.
+     *        peer disconnects or the server stops; on exit — erasing every
+     *        registration this connection owns (owner-guarded).
      * \endif
      */
     void handle_connection(TcpConnection conn, std::size_t conn_id);
@@ -575,26 +594,31 @@ private:
      *        if the peer vanished while sending the answer.
      * \endif
      */
-    void dispatch_frame(TcpConnection&           conn,
-                        std::span<const uint8_t> frame,
-                        std::size_t              conn_id,
-                        std::array<uint8_t, 32>& my_fp,
-                        bool&                    registered);
+    void dispatch_frame(TcpConnection&                     conn,
+                        std::span<const uint8_t>           frame,
+                        std::size_t                        conn_id,
+                        std::vector<std::array<uint8_t, 32>>& conn_fps);
 
     /**
      * \if RUSSIAN
      * \brief Обработать REGISTER: сохранить регистрацию, ответить
-     *        REGISTER_OK. Повреждённый фрейм игнорируется.
+     *        REGISTER_OK; отпечаток добавляется в conn_fps (для очистки при
+     *        disconnect). Новые отпечатки сверх kMaxRegistrationsPerConnection
+     *        игнорируются (защита от исчерпания памяти); повторная регистрация
+     *        уже зарегистрированного отпечатка разрешена. Повреждённый фрейм
+     *        игнорируется.
      * \else
-     * \brief Handle REGISTER: store the registration, answer REGISTER_OK. A
-     *        malformed frame is ignored.
+     * \brief Handle REGISTER: store the registration, answer REGISTER_OK; the
+     *        fingerprint is added to conn_fps (for cleanup on disconnect). New
+     *        fingerprints beyond kMaxRegistrationsPerConnection are ignored (a
+     *        memory-exhaustion guard); re-registering an already-registered
+     *        fingerprint is allowed. A malformed frame is ignored.
      * \endif
      */
-    void handle_register(TcpConnection&           conn,
-                         std::span<const uint8_t> frame,
-                         std::size_t              conn_id,
-                         std::array<uint8_t, 32>& my_fp,
-                         bool&                    registered);
+    void handle_register(TcpConnection&                     conn,
+                         std::span<const uint8_t>           frame,
+                         std::size_t                        conn_id,
+                         std::vector<std::array<uint8_t, 32>>& conn_fps);
 
     /**
      * \if RUSSIAN
