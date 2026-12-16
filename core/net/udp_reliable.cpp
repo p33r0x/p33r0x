@@ -170,9 +170,15 @@ std::vector<uint8_t> ReliableArq::process_received(const ReliablePacket& pkt)
 {
     if (pkt.type == ReliableType::Data)
     {
+        // Reject an oversized Data packet: the sender caps the payload at
+        // kMaxReliablePayload, so an oversized one is invalid or an attack
+        // vector for unbounded buffering / OOM. Do not buffer, do not ack.
+        if (pkt.payload.size() > kMaxReliablePayload)
+            return {};
         // Always acknowledge — even a duplicate or an out-of-order one — so the
-        // peer stops retransmitting it.
-        const std::vector<uint8_t> reply = encode_reliable_ack(pkt.seq);
+        // peer stops retransmitting it. Non-const so `return reply;` moves it
+        // (C++20 implicit move) instead of copying.
+        std::vector<uint8_t> reply = encode_reliable_ack(pkt.seq);
         if (pkt.seq == next_recv_seq_)
         {
             delivered_.push_back(pkt.payload);
@@ -190,7 +196,15 @@ std::vector<uint8_t> ReliableArq::process_received(const ReliablePacket& pkt)
         }
         else if (pkt.seq > next_recv_seq_)
         {
-            ooo_[pkt.seq] = pkt.payload; // buffer; a re-send overwrites it
+            // Cap the out-of-order buffer (unauthenticated memory-exhaustion
+            // protection): new entries beyond kMaxOooEntries are dropped
+            // without an ack, so a legitimate peer retransmits (and gets
+            // buffered once the cap frees); overwriting an already-buffered
+            // seq is always allowed (no growth).
+            if (ooo_.contains(pkt.seq) || ooo_.size() < kMaxOooEntries)
+                ooo_[pkt.seq] = pkt.payload; // buffer; a re-send overwrites it
+            else
+                return {}; // over the cap: drop, no ack (the peer retransmits)
         }
         // pkt.seq < next_recv_seq_: duplicate (already delivered); ack only.
         return reply;

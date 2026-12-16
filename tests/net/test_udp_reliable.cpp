@@ -222,6 +222,41 @@ TEST(ReliableArq, AckClearsUnacked)
     EXPECT_TRUE(out.empty());
 }
 
+TEST(ReliableArq, OversizedDataIsRejected)
+{
+    net::ReliableArq arq(100);
+    // In-order seq but an oversized payload: rejected (invalid / attack),
+    // not delivered, no ack.
+    net::ReliablePacket big;
+    big.type    = net::ReliableType::Data;
+    big.seq     = 1;
+    big.payload = std::vector<uint8_t>(net::kMaxReliablePayload + 1, 0x41);
+    EXPECT_TRUE(arq.process_received(big).empty());
+    EXPECT_FALSE(arq.has_delivered());
+    EXPECT_EQ(arq.out_of_order_count(), 0u);
+    // Out-of-order oversized: rejected, not buffered.
+    big.seq = 5;
+    EXPECT_TRUE(arq.process_received(big).empty());
+    EXPECT_EQ(arq.out_of_order_count(), 0u);
+    // A normal-size packet still works afterwards.
+    arq.process_received(data_pkt(1, "ok"));
+    EXPECT_TRUE(arq.has_delivered());
+}
+
+TEST(ReliableArq, OooBufferIsCapped)
+{
+    net::ReliableArq arq(100);
+    // Flood out-of-order packets (seq 2..) without ever sending seq 1:
+    // ooo_ must not grow beyond kMaxOooEntries (memory-exhaustion guard).
+    for (uint32_t seq = 2; seq < 2 + net::kMaxOooEntries + 100; ++seq)
+        arq.process_received(data_pkt(seq, "x"));
+    EXPECT_EQ(arq.out_of_order_count(), net::kMaxOooEntries);
+    EXPECT_FALSE(arq.has_delivered()); // seq 1 never arrived
+    // A re-send of an already-buffered seq does not grow the buffer.
+    arq.process_received(data_pkt(2, "x"));
+    EXPECT_EQ(arq.out_of_order_count(), net::kMaxOooEntries);
+}
+
 // --- Connection (loopback integration) ---
 
 TEST(ReliableUdpConnection, LoopbackExchange)

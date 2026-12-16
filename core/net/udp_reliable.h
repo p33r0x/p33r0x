@@ -97,6 +97,22 @@ inline constexpr std::size_t kMaxReliablePayload = 1400;
 
 /**
  * \if RUSSIAN
+ * \brief Максимум out-of-order DATA-пакетов в буфере ARQ. Защита от
+ *        неаутентифицированного исчерпания памяти: атакующий, открывающий
+ *        дыру в seq и флудящий высокие seq, не может растить ooo_ без
+ *        предела. При kMaxReliablePayload на запись это ~716 КБ.
+ * \else
+ * \brief The maximum number of out-of-order DATA packets buffered by the
+ *        ARQ. Protection against unauthenticated memory exhaustion: an
+ *        attacker opening a gap in seq and flooding high seqs cannot grow
+ *        ooo_ without bound. With kMaxReliablePayload per entry this is
+ *        ~716 KiB.
+ * \endif
+ */
+inline constexpr std::size_t kMaxOooEntries = 512;
+
+/**
+ * \if RUSSIAN
  * \brief Таймаут ретрансмиссии по умолчанию, мс: через это время после
  *        отправки DATA без ack пакет ретранслируется.
  * \else
@@ -500,7 +516,9 @@ public:
      *        становятся доступны через pop_delivered().
      *
      * Data: подтвердить (даже дубль/out-of-order), при seq == next — сдать
-     *        вверх и выдать соседние out-of-order; при seq > next — буфер;
+     *        вверх и выдать соседние out-of-order; при seq > next — буфер
+     *        (но не более kMaxOooEntries записей: новые сверх капа
+     *        отбрасываются без ack); payload > kMaxReliablePayload — отклонить.
      *        при seq < next — дубль (проигнорировать, но подтвердить).
      * Ack: снять соответствующий из неотподтверждённых.
      * \else
@@ -510,7 +528,10 @@ public:
      *
      * Data: acknowledge (even a duplicate/out-of-order); when seq == next,
      *       deliver it and release adjacent out-of-order ones; when seq >
-     *       next, buffer; when seq < next, it is a duplicate (ignore, but ack).
+     *       next, buffer it — but at most kMaxOooEntries entries (new ones
+     *       beyond the cap are dropped without an ack); a payload larger than
+     *       kMaxReliablePayload is rejected; when seq < next, it is a
+     *       duplicate (ignore, but ack).
      * Ack: clear the matching entry from the unacknowledged set.
      * \endif
      */
