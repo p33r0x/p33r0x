@@ -212,7 +212,18 @@ public:
     TcpConnection accept_one() const;
 
     /** \if RUSSIAN \brief Фактический порт (port=0 -> эфемерный). \else \brief The actual port (port=0 -> ephemeral). \endif */
-    uint16_t port() const { return port_; }
+    int port() const { return port_; }
+
+    /**
+     * \if RUSSIAN
+     * \brief Дескриптор слушающего сокета (-1 если закрыт): для setsockopt
+     *        до accept (например, размер окна приёма).
+     * \else
+     * \brief The listening socket descriptor (-1 if closed): for setsockopt
+     *        before accept (e.g. the receive window size).
+     * \endif
+     */
+    int fd() const { return fd_; }
 
     /** \if RUSSIAN \brief Закрыть слушатель (идемпотентно). \else \brief Close the listener (idempotent). \endif */
     void close();

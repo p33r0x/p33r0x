@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <optional>
@@ -173,6 +174,63 @@ TEST(Net, PartialFrameThenEofThrows)
     const TcpConnection conn = TcpConnection::connect_to("127.0.0.1", listener.port());
     conn.set_timeouts(kTimeoutMs, kTimeoutMs);
     EXPECT_THROW(conn.recv_frame(), NetError);
+}
+
+// Stalled-peer fixture: accept one connection and hold it without reading
+// for hold_ms, then close it.
+void hold_connection_without_reading(const TcpListener& listener, int hold_ms)
+{
+    TcpConnection conn = listener.accept_one();
+    std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
+    conn.close();
+}
+
+// Sends payload with the connection's send timeout; returns the elapsed
+// milliseconds if send_frame threw NetError, or -1 if it did not throw.
+long send_frame_throws_after_ms(const TcpConnection& conn, std::span<const uint8_t> payload)
+{
+    const auto t0 = std::chrono::steady_clock::now();
+    try
+    {
+        conn.send_frame(payload);
+        return -1;
+    }
+    catch (const NetError&)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                .count();
+    }
+}
+
+// Audit M5 mechanism: a bounded send timeout must make send_frame throw
+// when the peer stops reading, instead of blocking forever. The server
+// accepts, shrinks the receive buffer so the window fills quickly, and
+// then holds the connection without reading.
+TEST(Net, SendTimeoutThrowsOnStalledPeer)
+{
+    const TcpListener listener = TcpListener::listen_on("127.0.0.1", 0);
+    // Shrink the receive window before any accept: accepted sockets inherit
+    // it, and a user-set SO_RCVBUF disables the loopback auto-tuning that
+    // would otherwise absorb the whole payload without the peer reading.
+    const int rcvbuf = 4096;
+    ::setsockopt(listener.fd(), SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+
+    std::thread        server([&] { hold_connection_without_reading(listener, 2500); });
+    const ThreadJoiner guard(server);
+
+    const TcpConnection conn = TcpConnection::connect_to("127.0.0.1", listener.port());
+    // Bound the send buffer too: auto-tuning would otherwise grow it to the
+    // tcp_wmem maximum (~4 MiB) and swallow the payload without blocking.
+    const int sndbuf = 4096;
+    ::setsockopt(conn.fd(), SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+    conn.set_timeouts(300, 0);                      // bounded send, unbounded receive
+    conn.set_timeouts(300, 0);                      // bounded send, unbounded receive
+    const std::vector<uint8_t> big(1u << 20, 0xab); // 1 MiB: far beyond the tiny window
+    const long                 elapsed_ms = send_frame_throws_after_ms(conn, big);
+    // With the timeout the throw comes at ~300 ms; without it send would
+    // block until the server closes (~2.5 s), or not throw at all.
+    EXPECT_GE(elapsed_ms, 0);
+    EXPECT_LT(elapsed_ms, 1500);
 }
 
 TEST(Net, HandshakeAndExchangeOverTcp)
