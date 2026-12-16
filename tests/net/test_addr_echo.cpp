@@ -31,6 +31,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace net = p33r0x::net;
@@ -95,6 +96,39 @@ TEST(AddrEcho, NoServerTimesOut)
     EXPECT_FALSE(net::query_observed_addr_on(client, "127.0.0.1", dead_port, 200, observed));
 }
 
+TEST(AddrEcho, ForgedResponseRejected)
+{
+    // A fake server that answers with the WRONG txid: the client must reject
+    // it (audit M1 — response-forgery protection). The client sends a random
+    // txid; the fake echoes zeros, so the txid check fails and the query
+    // reports no answer.
+    const net::UdpSocket fake = net::UdpSocket::bind("127.0.0.1", 0);
+    fake.set_timeouts(0, 2000);
+    std::thread responder([&fake] {
+        std::vector<uint8_t> req;
+        std::string          h;
+        uint16_t             p = 0;
+        if (fake.recv_from(req, h, p))
+        {
+            net::ObservedAddr       forged;
+            forged.family           = 4;
+            forged.addr[0]          = 10;
+            forged.addr[3]          = 1;
+            forged.port             = 4200;
+            std::vector<uint8_t>    address;
+            net::encode_observed_addr(forged, address);
+            std::vector<uint8_t> resp;
+            resp.assign(net::kAddrEchoTxIdSize, 0); // WRONG txid
+            resp.insert(resp.end(), address.begin(), address.end());
+            fake.send_to(h, p, resp);
+        }
+    });
+    net::ObservedAddr out;
+    EXPECT_FALSE(
+        net::query_observed_addr("127.0.0.1", 0, "127.0.0.1", fake.local_port(), 1000, out));
+    responder.join();
+}
+
 TEST(ObservedAddr, EncodeDecodeRoundTrip)
 {
     net::ObservedAddr in;
@@ -105,7 +139,7 @@ TEST(ObservedAddr, EncodeDecodeRoundTrip)
         in.addr[i] = static_cast<uint8_t>((i * 3) + 1);
     std::vector<uint8_t> wire;
     ASSERT_TRUE(net::encode_observed_addr(in, wire));
-    ASSERT_EQ(wire.size(), net::kAddrEchoResponseSize);
+    ASSERT_EQ(wire.size(), net::kAddrEchoAddressSize);
     net::ObservedAddr out;
     ASSERT_TRUE(net::decode_observed_addr(wire, out));
     EXPECT_TRUE(out.host.empty()); // the wire carries no host
@@ -129,7 +163,7 @@ TEST(ObservedAddr, DecodeRejectsMalformed)
     // Too short.
     EXPECT_FALSE(net::decode_observed_addr(std::vector<uint8_t>(10, 4), out));
     // Right size, bad family.
-    std::vector<uint8_t> bad_family(net::kAddrEchoResponseSize, 0);
+    std::vector<uint8_t> bad_family(net::kAddrEchoAddressSize, 0);
     bad_family[0] = 5;
     EXPECT_FALSE(net::decode_observed_addr(bad_family, out));
 }

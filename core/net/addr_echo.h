@@ -65,12 +65,46 @@ inline constexpr uint32_t kAddrEchoMagic = 0x50335245;
 
 /**
  * \if RUSSIAN
- * \brief Размер ответа: family(1) + addr(16) + port(2 LE) = 19 байт.
+ * \brief Размер transaction id: 8 случайных байт в запросе, эхо в ответе.
+ *        Защита от подделки ответа off-path атакующим (как transaction id
+ *        в STUN): не зная эхо, чужой датаграмм не принимается.
  * \else
- * \brief The response size: family(1) + addr(16) + port(2 LE) = 19 bytes.
+ * \brief The transaction id size: 8 random bytes in the request, echoed in
+ *        the answer. Response-forgery protection against an off-path
+ *        attacker (like the STUN transaction id): without knowing the echo,
+ *        a foreign datagram is not accepted.
  * \endif
  */
-inline constexpr std::size_t kAddrEchoResponseSize = 19;
+inline constexpr std::size_t kAddrEchoTxIdSize = 8;
+
+/**
+ * \if RUSSIAN
+ * \brief Размер запроса: magic(4) + txid(8) = 12 байт.
+ * \else
+ * \brief The request size: magic(4) + txid(8) = 12 bytes.
+ * \endif
+ */
+inline constexpr std::size_t kAddrEchoRequestSize = 4 + kAddrEchoTxIdSize;
+
+/**
+ * \if RUSSIAN
+ * \brief Размер адресной части ответа (кодек encode/decode_observed_addr):
+ *        family(1) + addr(16) + port(2 LE) = 19 байт.
+ * \else
+ * \brief The address part size of the answer (the encode/decode_observed_addr
+ *        codec): family(1) + addr(16) + port(2 LE) = 19 bytes.
+ * \endif
+ */
+inline constexpr std::size_t kAddrEchoAddressSize = 19;
+
+/**
+ * \if RUSSIAN
+ * \brief Полный размер ответа: txid(8) + address(19) = 27 байт.
+ * \else
+ * \brief The full answer size: txid(8) + address(19) = 27 bytes.
+ * \endif
+ */
+inline constexpr std::size_t kAddrEchoResponseSize = kAddrEchoTxIdSize + kAddrEchoAddressSize;
 
 /**
  * \if RUSSIAN

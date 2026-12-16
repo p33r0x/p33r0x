@@ -16,6 +16,8 @@
 
 #include "net/addr_echo.h"
 
+#include "crypto/gost.h" // random_bytes (the transaction id)
+
 #include <arpa/inet.h> // inet_pton, inet_ntop
 
 #include <algorithm>
@@ -42,6 +44,15 @@ void put_u16_le(std::vector<uint8_t>& out, uint16_t v)
 // Read a 16-bit little-endian value at `off` (the caller has checked bounds).
 uint16_t get_u16_le(std::span<const uint8_t> data, std::size_t off)
 { return static_cast<uint16_t>(data[off]) | (static_cast<uint16_t>(data[off + 1]) << 8); }
+
+// Read a 64-bit little-endian value at `off` (the caller has checked bounds).
+uint64_t get_u64_le(std::span<const uint8_t> data, std::size_t off)
+{
+    uint64_t v = 0;
+    for (std::size_t i = 0; i < 8; ++i)
+        v |= static_cast<uint64_t>(data[off + i]) << (i * 8);
+    return v;
+}
 
 } // namespace
 
@@ -71,7 +82,7 @@ bool encode_observed_addr(const ObservedAddr& observed, std::vector<uint8_t>& ou
     if (observed.family != 4 && observed.family != 6)
         return false;
     out.clear();
-    out.reserve(kAddrEchoResponseSize);
+    out.reserve(kAddrEchoAddressSize);
     out.push_back(observed.family);
     out.insert(out.end(), observed.addr.begin(), observed.addr.end());
     put_u16_le(out, observed.port);
@@ -80,7 +91,7 @@ bool encode_observed_addr(const ObservedAddr& observed, std::vector<uint8_t>& ou
 
 bool decode_observed_addr(std::span<const uint8_t> data, ObservedAddr& out)
 {
-    if (data.size() < kAddrEchoResponseSize)
+    if (data.size() < kAddrEchoAddressSize)
         return false;
     const uint8_t family = data[0];
     if (family != 4 && family != 6)
@@ -99,11 +110,17 @@ bool query_observed_addr_on(const UdpSocket&   sock,
                             uint32_t           timeout_ms,
                             ObservedAddr&      out)
 {
-    std::vector<uint8_t> request(4);
-    request[0] = static_cast<uint8_t>(kAddrEchoMagic & 0xff);
-    request[1] = static_cast<uint8_t>((kAddrEchoMagic >> 8) & 0xff);
-    request[2] = static_cast<uint8_t>((kAddrEchoMagic >> 16) & 0xff);
-    request[3] = static_cast<uint8_t>((kAddrEchoMagic >> 24) & 0xff);
+    // Request = magic(4) || txid(8). The txid is echoed in the answer: an
+    // off-path attacker forging an answer cannot guess it (audit M1, the
+    // STUN transaction-id idea).
+    const std::vector<uint8_t> txid = crypto::random_bytes(kAddrEchoTxIdSize);
+    std::vector<uint8_t>       request;
+    request.reserve(kAddrEchoRequestSize);
+    request.push_back(static_cast<uint8_t>(kAddrEchoMagic & 0xff));
+    request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 8) & 0xff));
+    request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 16) & 0xff));
+    request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 24) & 0xff));
+    request.insert(request.end(), txid.begin(), txid.end());
     sock.send_to(host, port, request);
     sock.set_timeouts(0, static_cast<int>(timeout_ms));
     std::vector<uint8_t> data;
@@ -111,9 +128,18 @@ bool query_observed_addr_on(const UdpSocket&   sock,
     uint16_t             src_port = 0;
     if (!sock.recv_from(data, src_host, src_port))
         return false; // timeout: no answer
+    // The answer must be full-sized and its echoed txid must match — else it
+    // is a forged or stray answer: reject it.
+    if (data.size() < kAddrEchoResponseSize)
+        return false;
+    if (get_u64_le(data, 0) != get_u64_le(txid, 0))
+        return false; // txid mismatch: a forged answer
     ObservedAddr parsed{};
-    if (!decode_observed_addr(data, parsed))
-        return false; // malformed answer
+    if (!decode_observed_addr(
+            std::span<const uint8_t>(data.data() + kAddrEchoTxIdSize,
+                                     data.size() - kAddrEchoTxIdSize),
+            parsed))
+        return false; // malformed address part
     // The answer carries OUR observed address (what the server saw); make it
     // textual so the caller can use it with send_to().
     std::array<char, INET6_ADDRSTRLEN> buf{};
@@ -180,15 +206,18 @@ void AddrEchoServer::run()
         }
         if (!recv_ok)
             continue; // timeout: check stop_ again
-        if (data.size() < 4)
+        if (data.size() < kAddrEchoRequestSize)
             continue; // not a request
         const uint32_t magic = static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8)
                                | (static_cast<uint32_t>(data[2]) << 16)
                                | (static_cast<uint32_t>(data[3]) << 24);
         if (magic != kAddrEchoMagic)
             continue; // not our magic: ignore
-        uint8_t                 family = 0;
-        std::array<uint8_t, 16> addr{};
+        // Echo the request's txid back (audit M1): the client rejects an
+        // answer whose txid does not match the one it sent.
+        const std::span<const uint8_t> txid{ data.data() + 4, kAddrEchoTxIdSize };
+        uint8_t                        family = 0;
+        std::array<uint8_t, 16>        addr{};
         if (!parse_host_to_bytes(host, family, addr))
             continue; // unparsable source: ignore
         echoes_.fetch_add(1);
@@ -196,9 +225,14 @@ void AddrEchoServer::run()
         observed.family = family;
         observed.addr   = addr;
         observed.port   = port;
-        std::vector<uint8_t> response;
-        if (!encode_observed_addr(observed, response))
+        std::vector<uint8_t> address;
+        if (!encode_observed_addr(observed, address))
             continue;
+        // Answer = txid(8) || address(19).
+        std::vector<uint8_t> response;
+        response.reserve(kAddrEchoResponseSize);
+        response.insert(response.end(), txid.begin(), txid.end());
+        response.insert(response.end(), address.begin(), address.end());
         try
         {
             socket_.send_to(host, port, response);
