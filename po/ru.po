@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: p33r0x 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-16 14:13+0300\n"
+"POT-Creation-Date: 2026-12-16 16:23+0300\n"
 "PO-Revision-Date: 2026-12-13 15:40+0300\n"
 "Last-Translator: Alexey Shvetsov <alexxyum@gmail.com>\n"
 "Language-Team: Russian\n"
@@ -127,14 +127,11 @@ msgstr "собеседник подключился"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:452
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:455
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:113
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:116
 #, c++-format
 msgid "invalid port: {0}"
 msgstr "неверный порт: {0}"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:469
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:130
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:90
 #, c++-format
 msgid "option {0} requires a value"
@@ -201,23 +198,27 @@ msgid "p33r0x-p2pctl {0}"
 msgstr "p33r0x-p2pctl {0}"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:605
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:242
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:290
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:316
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:184
 #, c++-format
 msgid "error: {0}"
 msgstr "ошибка: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:151
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:154
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:138
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:147
 #, c++-format
-msgid "invalid number: {0}"
-msgstr "неверное число: {0}"
+msgid "invalid {0} in config {1}"
+msgstr "недопустимо {0} в конфиге {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:163
-msgid "relayd takes no positional arguments"
-msgstr "relayd не принимает позиционных аргументов"
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:178
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:190
+#, c++-format
+msgid "cannot load config {0}: {1}"
+msgstr "не удалось загрузить конфиг {0}: {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:172
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:227
+#, c++-format
 msgid ""
 "Usage:\n"
 "  p33r0x-relayd [options]\n"
@@ -225,10 +226,9 @@ msgid ""
 "  p33r0x-relayd --help\n"
 "\n"
 "Options:\n"
-"  --bind HOST            listen address (default: 0.0.0.0)\n"
-"  --port N               listen port, 0 = ephemeral (default: 4202)\n"
-"  --max-connections N    concurrent connection cap (default: 64)\n"
-"  --catalog-dir DIR      locale catalog directory (development runs)\n"
+"  --config PATH         config file (default: {0}; the built-in\n"
+"                        defaults are used when it is missing)\n"
+"  --catalog-dir DIR     locale catalog directory (development runs)\n"
 msgstr ""
 "Использование:\n"
 "  p33r0x-relayd [опции]\n"
@@ -236,17 +236,20 @@ msgstr ""
 "  p33r0x-relayd --help\n"
 "\n"
 "Опции:\n"
-"  --bind HOST            адрес прослушивания (по умолчанию: 0.0.0.0)\n"
-"  --port N               порт прослушивания, 0 — эфемерный (по умолчанию: "
-"4202)\n"
-"  --max-connections N    лимит одновременных соединений (по умолчанию: 64)\n"
-"  --catalog-dir DIR      каталог каталогов локализации (для запусков из "
+"  --config PATH         файл конфига (по умолчанию: {0}; если файл "
+"отсутствует,\n"
+"                        используются встроенные значения по умолчанию)\n"
+"  --catalog-dir DIR     каталог каталогов локализации (для запусков из "
 "дерева сборки)\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:213
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:277
 #, c++-format
 msgid "p33r0x-relayd {0}"
 msgstr "p33r0x-relayd {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:291
+msgid "relayd takes no positional arguments"
+msgstr "relayd не принимает позиционных аргументов"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:70
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:75
@@ -475,14 +478,12 @@ msgid "cannot listen on {0}: {1}"
 msgstr "не удалось слушать {0}: {1}"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/net/udp.cpp:192
-#, fuzzy
 msgid "send_to: socket closed"
-msgstr "send_frame: сокет закрыт"
+msgstr "send_to: сокет закрыт"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/net/udp.cpp:215
-#, fuzzy
 msgid "recv_from: socket closed"
-msgstr "recv_frame: сокет закрыт"
+msgstr "recv_from: сокет закрыт"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/protocol/handshake.cpp:34
 msgid "handshake: wrong hs_init field size"
@@ -581,3 +582,7 @@ msgstr "session: payload слишком короткий"
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/protocol/session.cpp:160
 msgid "session: unsupported ratchet epoch"
 msgstr "session: неподдерживаемый ratchet epoch"
+
+#, c++-format
+#~ msgid "invalid number: {0}"
+#~ msgstr "неверное число: {0}"

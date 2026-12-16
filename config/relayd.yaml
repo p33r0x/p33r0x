@@ -1,0 +1,12 @@
+# p33r0x-relayd — configuration file (/etc/p33r0x/relayd.yaml).
+#
+# All keys are optional; the values below are the built-in defaults.
+# The daemon starts without this file (defaults) — copy it here to tune.
+
+listen:
+  host: "0.0.0.0"        # listen address (empty = all interfaces)
+  port: 4202             # listen port (0 = ephemeral)
+
+policy:
+  max_connections: 64    # concurrent connection cap (PLAN §5.3)
+  io_timeout_ms: 5000    # per-connection I/O timeout, ms

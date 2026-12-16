@@ -92,9 +92,11 @@ NLS включён по опции `P33R0X_ENABLE_NLS` (авто-детект: m
 
 ## Установка
 
-Ядро собирается shared-библиотекой (`libp33r0x_core.so.0.1.0`, soname
-`libp33r0x_core.so.0`). Установка по FHS (`GNUInstallDirs`; на 64-битных
-системах libdir определяется автоматически — lib/lib64):
+Ядро собирается versioned shared-библиотекой: файл
+`libp33r0x_core.so.0.1.0`, soname `libp33r0x_core.so.0` (SOVERSION = мажор
+версии проекта = граница ABI; при поломке ABI повышается мажор). Установка по
+FHS (`GNUInstallDirs`; на 64-битных системах libdir определяется
+автоматически — lib/lib64):
 
 ```sh
 cmake --build build/release
@@ -107,11 +109,17 @@ DESTDIR=$PWD/stage cmake --install build/release   # стадинг для па�
 - `<libdir>/libp33r0x_core.so*` — библиотека
 - `<includedir>/p33r0x/...` — заголовки (потребитель: `-I<includedir>/p33r0x`,
   затем `#include <crypto/gost.h>` — тот же стиль, что внутри проекта)
-- `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
+- `<libdir>/cmake/p33r0x-core/...` — CMake-пакет:
+  `find_package(p33r0x-core REQUIRED)` даёт таргет `p33r0x::core`
+  (публичный интерфейс + проверка версии, `SameMajorVersion`)
+- `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config (для не-CMake потребителей)
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — каталоги переводов
 - `<bindir>/p33r0x-p2pctl` — консольный клиент (ниже)
 - `<bindir>/p33r0x-seedgen` — генератор DNS-seed манифеста
 - `<bindir>/p33r0x-relayd` — демон rendezvous-реле
+- `<systemd-unit-dir>/p33r0x-relayd.service` — systemd-юнит для relayd
+  (по умолчанию `lib/systemd/system`, переопределяется `-DP33R0X_SYSTEMD_UNIT_DIR=`)
+- `<sysconfdir>/p33r0x/relayd.yaml` — дефолтный конфиг relayd
 
 ## CLI: p33r0x-p2pctl
 
@@ -143,10 +151,11 @@ p33r0x-p2pctl connect --yes localhost 5555
 Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (каталоги из установки либо
 `--catalog-dir build/dev/po` для запусков из дерева сборки).
 
-Другие бинарники: `p33r0x-seedgen` генерирует DNS-seed манифест (hex для TXT-записи
-seed-домена; `--help`); `p33r0x-relayd` запускает демон rendezvous-реле
-(`--bind HOST --port N --max-connections N`; порт по умолчанию 4202; graceful-
-остановка по SIGINT/SIGTERM).
+Другие бинарники: `p33r0x-seedgen` генерирует DNS-seed манифест (hex для
+TXT-записи seed-домена; `--help`); `p33r0x-relayd` запускает демон
+rendezvous-реле — конфиг на YAML (`/etc/p33r0x/relayd.yaml`; если файла нет —
+встроенные дефолты; `--config PATH` — явный путь), systemd-юнит, graceful-
+остановка по SIGINT/SIGTERM.
 
 ## Документация
 

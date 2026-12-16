@@ -91,9 +91,11 @@ Applications call `p33r0x::i18n::init()` once at startup. Details: `docs/I18N.md
 
 ## Installation
 
-The core builds as a shared library (`libp33r0x_core.so.0.1.0`, soname
-`libp33r0x_core.so.0`). FHS installation (`GNUInstallDirs`; on 64-bit systems
-the libdir is detected automatically — lib/lib64):
+The core builds as a versioned shared library: the file is
+`libp33r0x_core.so.0.1.0`, the soname `libp33r0x_core.so.0` (SOVERSION = the
+project major = the ABI boundary; bump the major on an ABI break). FHS
+installation (`GNUInstallDirs`; on 64-bit systems the libdir is detected
+automatically — lib/lib64):
 
 ```sh
 cmake --build build/release
@@ -106,11 +108,17 @@ What is installed:
 - `<libdir>/libp33r0x_core.so*` — the library
 - `<includedir>/p33r0x/...` — headers (consumer: `-I<includedir>/p33r0x`, then
   `#include <crypto/gost.h>` — the same style as inside the project)
-- `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
+- `<libdir>/cmake/p33r0x-core/...` — the CMake package:
+  `find_package(p33r0x-core REQUIRED)` provides the `p33r0x::core` target
+  (public interface + a version check, `SameMajorVersion`)
+- `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config (non-CMake consumers)
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
 - `<bindir>/p33r0x-p2pctl` — the console client (below)
 - `<bindir>/p33r0x-seedgen` — the DNS-seed manifest generator
 - `<bindir>/p33r0x-relayd` — the rendezvous relay daemon
+- `<systemd-unit-dir>/p33r0x-relayd.service` — the systemd unit for relayd
+  (default `lib/systemd/system`, override with `-DP33R0X_SYSTEMD_UNIT_DIR=`)
+- `<sysconfdir>/p33r0x/relayd.yaml` — the default relayd configuration
 
 ## CLI: p33r0x-p2pctl
 
@@ -144,8 +152,9 @@ Russian UI: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (catalogs from the installation
 
 Other binaries: `p33r0x-seedgen` generates the DNS-seed manifest (hex for the
 seed domain's TXT record; `--help`); `p33r0x-relayd` runs the rendezvous relay
-daemon (`--bind HOST --port N --max-connections N`; default port 4202; graceful
-SIGINT/SIGTERM shutdown).
+daemon — YAML configuration (`/etc/p33r0x/relayd.yaml`; the built-in defaults
+are used when the file is missing; `--config PATH` overrides), a systemd unit,
+graceful SIGINT/SIGTERM shutdown.
 
 ## Documentation
 

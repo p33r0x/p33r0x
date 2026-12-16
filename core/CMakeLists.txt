@@ -43,7 +43,12 @@ add_library(p33r0x_core SHARED
     dht/dht_node.cpp
 )
 
-target_include_directories(p33r0x_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# Include interface: the build tree uses the source dir; the installed
+# package uses <includedir>/p33r0x (headers are included without that
+# prefix: #include <crypto/gost.h>).
+target_include_directories(p33r0x_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/p33r0x>)
 target_link_libraries(p33r0x_core PUBLIC OpenSSL::Crypto)
 # yaml-cpp parses the bootstrap config; it stays an implementation detail
 # (bootstrap.h exposes no yaml-cpp types), hence PRIVATE.
@@ -52,9 +57,12 @@ target_compile_features(p33r0x_core PUBLIC cxx_std_20)
 
 # Shared-library versioning: the file is libp33r0x_core.so.<VERSION>,
 # the soname is libp33r0x_core.so.<MAJOR> (FHS / distro conventions).
+# EXPORT_NAME: in the CMake export set the target is p33r0x::core (not
+# p33r0x::p33r0x_core).
 set_target_properties(p33r0x_core PROPERTIES
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR})
+    SOVERSION ${PROJECT_VERSION_MAJOR}
+    EXPORT_NAME core)
 
 if(P33R0X_NLS)
     target_compile_definitions(p33r0x_core PUBLIC P33R0X_ENABLE_NLS=1)
@@ -74,18 +82,49 @@ endif()
 # FHS installation:
 #   library  -> ${CMAKE_INSTALL_LIBDIR}          (lib or lib64)
 #   headers  -> ${CMAKE_INSTALL_INCLUDEDIR}/p33r0x
-#   pkg-config -> ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+#   pkg-config -> ${CMAKE_INSTALL_LIBDIR}/pkgconfig   (non-CMake consumers)
+#   CMake package  -> ${CMAKE_INSTALL_LIBDIR}/cmake/p33r0x-core
+#                     (find_package(p33r0x-core) -> p33r0x::core)
 # Locale catalogs are installed by po/CMakeLists.txt into
 # ${CMAKE_INSTALL_LOCALEDIR}/<lang>/LC_MESSAGES.
 # ---------------------------------------------------------------------------
+include(CMakePackageConfigHelpers)
+
+# The export set carries the library's VERSION/SOVERSION (the soname
+# libp33r0x_core.so.<MAJOR> survives into the consumer's link), the public
+# include interface and the public link interface (OpenSSL::Crypto, intl).
 install(TARGETS p33r0x_core
+        EXPORT p33r0x-core-targets
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/p33r0x
         FILES_MATCHING PATTERN "*.h")
 
+# pkg-config file (for non-CMake consumers: ebuilds, scripts, other build
+# systems).
 configure_file(${PROJECT_SOURCE_DIR}/cmake/p33r0x-core.pc.in
                ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-core.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-core.pc
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+# Native CMake package: find_package(p33r0x-core) provides the imported
+# target p33r0x::core. The version file allows find_package(p33r0x-core 0.1)
+# compatibility checks (SameMajorVersion: the SOVERSION major is the ABI
+# boundary — bump PROJECT_VERSION's major on an ABI break).
+configure_package_config_file(
+    ${PROJECT_SOURCE_DIR}/cmake/p33r0x-coreConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-coreConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/p33r0x-core)
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-coreConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-coreConfig.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-coreConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/p33r0x-core)
+install(EXPORT p33r0x-core-targets
+        FILE p33r0x-coreTargets.cmake
+        NAMESPACE p33r0x::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/p33r0x-core)

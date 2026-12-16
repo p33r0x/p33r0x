@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Alexey Shvetsov <alexxyum@gmail.com>
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://gnu.org>.
+
+# p33r0x-relayd — the rendezvous relay daemon (PLAN §5.2 step B).
+#
+# The binary path is templated by CMake (@CMAKE_INSTALL_FULL_BINDIR@). The
+# daemon reads /etc/p33r0x/relayd.yaml when present and falls back to its
+# built-in defaults when it is missing, so the service starts on a fresh
+# install. For production, run as a dedicated unprivileged user: create it
+# (the package owns that) and add User=/Group= below.
+
+[Unit]
+Description=p33r0x rendezvous relay daemon
+Documentation=https://github.com/p33r0x/p33r0x
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/p33r0x-relayd
+Restart=on-failure
+RestartSec=5s
+# Hardening (safe without a dedicated user).
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

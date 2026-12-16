@@ -43,12 +43,24 @@ install(TARGETS p33r0x-seedgen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # Rendezvous relay daemon (PLAN 5.2 step B): peers register their identity
 # fingerprint + observed UDP address and exchange addresses on request.
 add_executable(p33r0x-relayd relayd.cpp)
-target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core)
+target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core yaml-cpp::yaml-cpp)
 target_compile_definitions(p33r0x-relayd
-    PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+    PRIVATE P33R0X_VERSION="${PROJECT_VERSION}"
+            P33R0X_SYSCONFDIR="${CMAKE_INSTALL_FULL_SYSCONFDIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p33r0x-relayd PRIVATE -Wall -Wextra)
 endif()
 
 install(TARGETS p33r0x-relayd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# systemd unit (templated: the binary path is the install one) and the
+# default configuration file.
+set(P33R0X_SYSTEMD_UNIT_DIR "lib/systemd/system" CACHE STRING
+    "systemd unit directory (Gentoo/Debian/Fedora: lib/systemd/system)")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/../systemd/p33r0x-relayd.service.in
+               ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-relayd.service @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/p33r0x-relayd.service
+        DESTINATION ${P33R0X_SYSTEMD_UNIT_DIR})
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../config/relayd.yaml
+        DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/p33r0x)
