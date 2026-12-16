@@ -12,6 +12,8 @@ messages carry a TTL (7 days by default).
 - fully P2P: no central server, no single point of failure
 - E2E encryption on GOST algorithms (signature, hash, block cipher, key agreement)
 - onion routing over relay chains (relay nodes: any user can run one)
+- direct connections where possible: reliable UDP with hole punching (observed-address
+  exchange via the DHT and a rendezvous relay), onion as the fallback
 - multi-device: automatic message history sync between devices
 - user name service (human-readable name -> user key, without a central registry)
 - TTL for undelivered messages (and for network records)
@@ -107,6 +109,8 @@ What is installed:
 - `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
 - `<bindir>/p33r0x-p2pctl` — the console client (below)
+- `<bindir>/p33r0x-seedgen` — the DNS-seed manifest generator
+- `<bindir>/p33r0x-relayd` — the rendezvous relay daemon
 
 ## CLI: p33r0x-p2pctl
 
@@ -138,6 +142,11 @@ p33r0x-p2pctl connect --yes localhost 5555
 Russian UI: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (catalogs from the installation or
 `--catalog-dir build/dev/po` for runs from the build tree).
 
+Other binaries: `p33r0x-seedgen` generates the DNS-seed manifest (hex for the
+seed domain's TXT record; `--help`); `p33r0x-relayd` runs the rendezvous relay
+daemon (`--bind HOST --port N --max-connections N`; default port 4202; graceful
+SIGINT/SIGTERM shutdown).
+
 ## Documentation
 
 API documentation (Doxygen) is built in both languages at once:
@@ -161,7 +170,7 @@ Project documents (in Russian):
 
 ## Status
 
-**Phase 1 — identity and direct connections: done.**
+**Phases 1–2 and NAT traversal (steps A–B): done.**
 
 What is ready:
 
@@ -174,16 +183,31 @@ What is ready:
   - `core/protocol` — handshake (mutual signatures, fingerprint verification,
     crypto-suite negotiation), session (envelopes, replay protection, TTL),
     suite registry `suite.h`;
-  - `core/net` — TCP framing;
-  - `core/i18n` — gettext localization (`po/ru.po`, 92 strings).
-- **CLI** `p33r0x-p2pctl` — `listen`/`connect`, TOFU fingerprint check, encrypted and
-  plaintext identity, Russian localization; installed to `<bindir>`.
-- **Quality** — 84 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
+  - `core/net` — TCP framing; UDP datagrams + reliable UDP (ARQ) with hole
+    punching built in; addr-echo (STUN-like observed address); NAT-type probe;
+    rendezvous relay (server + client);
+  - `core/dht` — Kademlia node: NodeId, k-bucket routing table, owner-signed
+    records, store/lookup with replication;
+  - `core/bootstrap` — the discovery chain config -> DNS (seed manifest) ->
+    IRC -> mDNS (each method can be disabled in the config);
+  - `core/i18n` — gettext localization (`po/ru.po`, 106 strings).
+- **CLI** — `p33r0x-p2pctl` (`listen`/`connect`, TOFU fingerprint check,
+  encrypted and plaintext identity, Russian localization), `p33r0x-seedgen`
+  (DNS-seed manifest generator), `p33r0x-relayd` (rendezvous relay daemon);
+  installed to `<bindir>`.
+- **Quality** — 222 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
   documentation EN+RU: 0 warnings.
+
+NAT traversal (PLAN §5.2): reliable UDP with hole punching; observed-address
+exchange via the DHT (step A: addr-echo, NAT probe, signed peer-address
+records) and via the rendezvous relay (step B). The >= 70% direct-connection
+success rate is measured on real networks (VPS); symmetric NATs will fall back
+to relays — packet forwarding comes with onion routing (phase 3).
 
 The fingerprint is bound to the crypto suite (docs/VERSIONING.md §6.1); the
 phase checklist (VERSIONING.md §10) is closed: the versioning and crypto
 agility infrastructure is in place — suite negotiation in signed handshake
 transcripts and a rotation certificate for key rotation.
 
-**Next — Phase 2**: DHT and peer discovery (PLAN §5.8). Details — PLAN.md §11.
+**Next**: the IRC bootstrap bot (`p33r0x-irc-bot`) and the p33r0x.io website;
+then phase 3 — onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.md §11.
