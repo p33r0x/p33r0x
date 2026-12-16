@@ -23,8 +23,14 @@
 
 #include <gtest/gtest.h>
 
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <array>
+#include <cstddef>
 #include <exception>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -103,6 +109,70 @@ TEST(Net, FrameRoundtrip)
     server.join(); // explicit join before reading server_error (happens-before)
     if (server_error)
         std::rethrow_exception(server_error);
+}
+
+// Write raw bytes to a socket fd. send_frame refuses oversized frames, so
+// the frame-limit tests must write their hostile headers by hand.
+void write_all(int fd, const uint8_t* p, size_t n)
+{
+    size_t sent = 0;
+    while (sent < n)
+    {
+        const ssize_t w = ::send(fd, p + sent, n - sent, MSG_NOSIGNAL);
+        if (w <= 0)
+            throw std::runtime_error("write_all: send failed");
+        sent += static_cast<size_t>(w);
+    }
+}
+
+// Audit M2: a declared length above kMaxFrameSize must be rejected before any
+// payload is read - the peer sends only the header and closes.
+TEST(Net, OversizedFrameRejected)
+{
+    const TcpListener listener = TcpListener::listen_on("127.0.0.1", 0);
+    ASSERT_GT(listener.port(), 0);
+
+    std::thread server(
+            [&]
+            {
+                TcpConnection                conn = listener.accept_one();
+                const uint32_t               len  = static_cast<uint32_t>(kMaxFrameSize) + 1;
+                const std::array<uint8_t, 4> hdr  = { static_cast<uint8_t>(len & 0xff),
+                                                      static_cast<uint8_t>((len >> 8) & 0xff),
+                                                      static_cast<uint8_t>((len >> 16) & 0xff),
+                                                      static_cast<uint8_t>((len >> 24) & 0xff) };
+                write_all(conn.fd(), hdr.data(), hdr.size());
+                conn.close();
+            });
+    const ThreadJoiner guard(server);
+
+    const TcpConnection conn = TcpConnection::connect_to("127.0.0.1", listener.port());
+    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+    EXPECT_THROW(conn.recv_frame(), NetError);
+}
+
+// Audit M2: a frame declaring more bytes than are actually sent must throw on
+// EOF during the incremental read (the buffer is not returned short).
+TEST(Net, PartialFrameThenEofThrows)
+{
+    const TcpListener listener = TcpListener::listen_on("127.0.0.1", 0);
+    ASSERT_GT(listener.port(), 0);
+
+    std::thread server(
+            [&]
+            {
+                TcpConnection                 conn = listener.accept_one();
+                const std::array<uint8_t, 4>  hdr  = { 100, 0, 0, 0 }; // declares a 100-byte frame
+                const std::array<uint8_t, 10> part = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+                write_all(conn.fd(), hdr.data(), hdr.size());
+                write_all(conn.fd(), part.data(), part.size());
+                conn.close(); // EOF after 10 of 100 bytes
+            });
+    const ThreadJoiner guard(server);
+
+    const TcpConnection conn = TcpConnection::connect_to("127.0.0.1", listener.port());
+    conn.set_timeouts(kTimeoutMs, kTimeoutMs);
+    EXPECT_THROW(conn.recv_frame(), NetError);
 }
 
 TEST(Net, HandshakeAndExchangeOverTcp)

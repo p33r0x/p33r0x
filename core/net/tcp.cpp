@@ -24,6 +24,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
@@ -109,6 +110,12 @@ void send_all(int fd, const uint8_t* p, size_t n)
         sent += static_cast<size_t>(w);
     }
 }
+
+// recv_frame grows its buffer in chunks of this size: a peer that declares
+// a huge frame and then stalls must not make us allocate (and zero-fill) the
+// whole declared length up front (audit M2). A stalled peer holds at most one
+// chunk of memory per connection.
+constexpr uint32_t kRecvChunkSize = 64 * 1024;
 
 void recv_all(int fd, uint8_t* p, size_t n)
 {
@@ -219,9 +226,14 @@ std::vector<uint8_t> TcpConnection::recv_frame() const
                          | (static_cast<uint32_t>(hdr[2]) << 16) | (static_cast<uint32_t>(hdr[3]) << 24);
     if (len > kMaxFrameSize)
         throw NetError(gettext("received frame too large"));
-    std::vector<uint8_t> buf(len);
-    if (len != 0)
-        recv_all(fd_, buf.data(), len);
+    std::vector<uint8_t> buf;
+    for (uint32_t got = 0; got < len;)
+    {
+        const uint32_t want = std::min<uint32_t>(kRecvChunkSize, len - got);
+        buf.resize(got + want);
+        recv_all(fd_, buf.data() + got, want);
+        got += want;
+    }
     return buf;
 }
 

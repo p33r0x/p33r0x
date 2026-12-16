@@ -57,11 +57,23 @@ public:
 /**
  * \if RUSSIAN
  * \brief Максимальный размер фрейма (защита от перерасхода памяти на вражеский len).
+ *
+ * 4 МиБ: легитимные кадры сейчас не превышают ~10 КиБ (handshake, текстовые
+ * сообщения, DHT RPC); запас покрывает будущие чанки передачи файлов
+ * (ожидаемо <= 1 МиБ). Кадр больше капа отклоняется до чтения payload, а
+ * сам payload читается частями, поэтому молчащий пир удерживает не более
+ * капа памяти на соединение.
  * \else
  * \brief Maximum frame size (protects against memory blow-up on a hostile length field).
+ *
+ * 4 MiB: legitimate frames do not exceed ~10 KiB today (handshake, text
+ * messages, DHT RPC); the headroom covers future file-transfer chunks
+ * (expected <= 1 MiB). An oversized frame is rejected before the payload is
+ * read, and the payload itself is read in chunks, so a stalling peer holds at
+ * most the cap of memory per connection.
  * \endif
  */
-inline constexpr size_t kMaxFrameSize = size_t{ 64 } * 1024 * 1024;
+inline constexpr size_t kMaxFrameSize = size_t{ 4 } * 1024 * 1024;
 
 /**
  * \if RUSSIAN
