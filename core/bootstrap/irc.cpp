@@ -23,6 +23,7 @@
 
 #include <sys/socket.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -113,6 +114,21 @@ std::string random_nick()
     return nick;
 }
 
+// A host token must be a bounded printable-ASCII string (no control
+// characters, no space, no non-ASCII, <= 255 bytes — aligning with the
+// mDNS and DNS-seed formats). The host is stored and echoed to every
+// querier, so an unvalidated one could carry terminal escapes (\r, ESC,
+// NUL) or bloat the list response (audit M4).
+bool valid_host_token(std::string_view tok)
+{
+    if (tok.empty() || tok.size() > 255)
+        return false;
+    return std::ranges::all_of(tok, [](char c) {
+        const unsigned uc = static_cast<unsigned char>(c);
+        return uc >= 0x21 && uc <= 0x7e; // printable, no space, no DEL, ASCII only
+    });
+}
+
 } // namespace
 
 bool parse_announcement(std::string_view body, uint64_t now_ms, uint64_t max_age_ms, dht::NodeContact& out)
@@ -137,6 +153,8 @@ bool parse_announcement(std::string_view body, uint64_t now_ms, uint64_t max_age
     uint16_t port = 0;
     if (!parse_port_token(tokens[4], port))
         return false;
+    if (!valid_host_token(tokens[3]))
+        return false; // audit M4: bound + printable-ASCII host
 
     dht::NodeContact contact;
     contact.id            = id;
@@ -174,6 +192,8 @@ bool parse_peer(std::string_view body, dht::NodeContact& out)
     uint16_t port = 0;
     if (!parse_port_token(tokens[3], port))
         return false;
+    if (!valid_host_token(tokens[2]))
+        return false; // audit M4: bound + printable-ASCII host
 
     dht::NodeContact contact;
     contact.id            = id;

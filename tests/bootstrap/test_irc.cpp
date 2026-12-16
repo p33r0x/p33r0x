@@ -255,6 +255,47 @@ TEST(IrcFormat, ParseAnnouncementMalformed)
     EXPECT_FALSE(bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1 h 99999", 0, 0, out)); // bad port
 }
 
+TEST(IrcFormat, ParseAnnouncementRejectsBadHost)
+{
+    const std::string hex = dht::NodeId::from_data(bytes("node-host")).to_hex();
+    dht::NodeContact  out;
+    // A control character (ESC) in the host: rejected (audit M4 — the host is
+    // echoed to every querier, so terminal escapes must not pass).
+    std::string esc_host = "ho";
+    esc_host.push_back('\x1b');
+    esc_host += "st";
+    EXPECT_FALSE(
+        bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1000 " + esc_host + " 1", 0, 0, out));
+    // A non-ASCII (UTF-8) host: rejected (IDNs arrive as ASCII punycode).
+    const std::string utf_host = "h\xc3\xa9st";
+    EXPECT_FALSE(
+        bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1000 " + utf_host + " 1", 0, 0, out));
+    // An over-long host (> 255 bytes): rejected.
+    EXPECT_FALSE(bootstrap::parse_announcement(
+        "!p33r0x-seed " + hex + " 1000 " + std::string(300, 'a') + " 1", 0, 0, out));
+    // A valid hostname is still accepted.
+    ASSERT_TRUE(bootstrap::parse_announcement(
+        "!p33r0x-seed " + hex + " 1000 example.com 1", 0, 0, out));
+    EXPECT_EQ(out.endpoint.host, "example.com");
+}
+
+TEST(IrcFormat, ParsePeerRejectsBadHost)
+{
+    const std::string hex = dht::NodeId::from_data(bytes("node-peerhost")).to_hex();
+    dht::NodeContact  out;
+    // A CR in the host: rejected (audit M4).
+    std::string cr_host = "ho";
+    cr_host.push_back('\r');
+    cr_host += "st";
+    EXPECT_FALSE(bootstrap::parse_peer("!p33r0x-peer " + hex + " " + cr_host + " 1", out));
+    // An over-long host: rejected.
+    EXPECT_FALSE(
+        bootstrap::parse_peer("!p33r0x-peer " + hex + " " + std::string(256, 'a') + " 1", out));
+    // A valid host is still accepted.
+    ASSERT_TRUE(bootstrap::parse_peer("!p33r0x-peer " + hex + " 10.0.0.9 1", out));
+    EXPECT_EQ(out.endpoint.host, "10.0.0.9");
+}
+
 TEST(IrcFormat, ParsePeerValidAndIpv6)
 {
     const std::string hex = dht::NodeId::from_data(bytes("node-e")).to_hex();
