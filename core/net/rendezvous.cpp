@@ -294,7 +294,11 @@ void RendezvousServer::stop()
 
 void RendezvousServer::run()
 {
-    running_.store(true);
+    // The flag is set at construction: a stop() that races the accept-thread
+    // start must not be overwritten here (the probe connection would then be
+    // accepted as a regular one and the join in stop() would hang forever).
+    if (!running_.load())
+        return;
     for (;;)
     {
         std::optional<TcpConnection> conn;
@@ -384,9 +388,9 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
     conn.close();
 }
 
-void RendezvousServer::dispatch_frame(TcpConnection&                  conn,
-                                      std::span<const uint8_t>        frame,
-                                      std::size_t                     conn_id,
+void RendezvousServer::dispatch_frame(TcpConnection&                        conn,
+                                      std::span<const uint8_t>              frame,
+                                      std::size_t                           conn_id,
                                       std::vector<std::array<uint8_t, 32>>& conn_fps)
 {
     switch (frame[0])
@@ -402,9 +406,9 @@ void RendezvousServer::dispatch_frame(TcpConnection&                  conn,
     }
 }
 
-void RendezvousServer::handle_register(TcpConnection&                     conn,
-                                       std::span<const uint8_t>           frame,
-                                       std::size_t                        conn_id,
+void RendezvousServer::handle_register(TcpConnection&                        conn,
+                                       std::span<const uint8_t>              frame,
+                                       std::size_t                           conn_id,
                                        std::vector<std::array<uint8_t, 32>>& conn_fps)
 {
     RegisterMsg msg;
@@ -413,8 +417,7 @@ void RendezvousServer::handle_register(TcpConnection&                     conn,
     // Per-connection cap on DISTINCT fingerprints (memory-exhaustion guard):
     // re-registering an already-registered fingerprint is allowed (overwrite,
     // no growth); a NEW fingerprint beyond the cap is ignored.
-    const bool already =
-        std::find(conn_fps.begin(), conn_fps.end(), msg.fp) != conn_fps.end();
+    const bool already = std::find(conn_fps.begin(), conn_fps.end(), msg.fp) != conn_fps.end();
     if (!already && conn_fps.size() >= kMaxRegistrationsPerConnection)
         return; // cap reached for a new fingerprint
     std::string tcp_host;

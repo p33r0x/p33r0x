@@ -594,9 +594,9 @@ private:
      *        if the peer vanished while sending the answer.
      * \endif
      */
-    void dispatch_frame(TcpConnection&                     conn,
-                        std::span<const uint8_t>           frame,
-                        std::size_t                        conn_id,
+    void dispatch_frame(TcpConnection&                        conn,
+                        std::span<const uint8_t>              frame,
+                        std::size_t                           conn_id,
                         std::vector<std::array<uint8_t, 32>>& conn_fps);
 
     /**
@@ -615,9 +615,9 @@ private:
      *        fingerprint is allowed. A malformed frame is ignored.
      * \endif
      */
-    void handle_register(TcpConnection&                     conn,
-                         std::span<const uint8_t>           frame,
-                         std::size_t                        conn_id,
+    void handle_register(TcpConnection&                        conn,
+                         std::span<const uint8_t>              frame,
+                         std::size_t                           conn_id,
                          std::vector<std::array<uint8_t, 32>>& conn_fps);
 
     /**
@@ -687,12 +687,21 @@ private:
     /**
      * \if RUSSIAN
      * \brief Флаг «сервер работает» (атомарный; проверка в циклах обработки).
+     *        Установлен при построении; сбрасывается stop() и при выходе run()
+     *        из цикла. run(), вызванный после stop(), сразу возвращается (иначе
+     *        гонка: stop() до старта accept-потока терялся бы, а пробное
+     *        соединение принималось как обычное, и join в stop() вис бы
+     *        навсегда).
      * \else
      * \brief The "server is running" flag (atomic; checked in the handling
-     *        loops).
+     *        loops). Set at construction; reset by stop() and when run()
+     *        leaves the loop. run() called after stop() returns immediately
+     *        (otherwise a stop() before the accept thread starts would be
+     *        lost, the probe connection would be accepted as a regular one,
+     *        and the join in stop() would hang forever).
      * \endif
      */
-    std::atomic<bool> running_{ false };
+    std::atomic<bool> running_{ true };
     /**
      * \if RUSSIAN
      * \brief Accept-поток.

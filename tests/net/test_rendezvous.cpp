@@ -336,3 +336,16 @@ TEST(Rendezvous, ConnectionCapDropsExcess)
     EXPECT_FALSE(ok);
     EXPECT_EQ(server.registration_count(), 1u); // only A is registered
 }
+// Regression (stop/start race): stopping right after construction must not
+// hang. Before the fix the accept thread's run() re-set the running flag
+// unconditionally, so a stop() that beat the thread start was lost and the
+// probe connection was accepted as a regular one - the join in stop() would
+// then block forever. Repeat: the race window is scheduling-dependent.
+TEST(Rendezvous, ImmediateStopAfterConstructionDoesNotHang)
+{
+    for (int i = 0; i < 50; i++)
+    {
+        net::RendezvousServer server("127.0.0.1", 0);
+        server.stop(); // may race the accept-thread start
+    }
+}
