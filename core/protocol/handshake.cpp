@@ -27,6 +27,15 @@ namespace p33r0x::protocol
 namespace
 {
 
+// RAII: wipe a secret buffer on scope exit, exception paths included
+// (audit L7). A pointer member keeps the guard free of reference members.
+template<typename T>
+struct WipeOnExit
+{
+    T* v;
+    ~WipeOnExit() { crypto::secure_zeroize(*v); }
+};
+
 void validate_init(const HandshakeInitMsg& m)
 {
     if (m.ikpub.size() != kPublicKeySize || m.epkpub.size() != kPublicKeySize
@@ -98,8 +107,12 @@ SessionKeys derive_keys(const std::vector<uint8_t>& x1,
     secret.reserve(x1.size() + x2.size());
     secret.insert(secret.end(), x1.begin(), x1.end());
     secret.insert(secret.end(), x2.begin(), x2.end());
+    // Audit L7: the ECDH secret and the derived key material are wiped on
+    // scope exit (exception paths included).
+    const WipeOnExit<std::vector<uint8_t>> secret_wipe{ &secret };
 
-    const auto okm = crypto::kdf(secret, transcript, session_key_info(suite_id), 144);
+    std::vector<uint8_t> okm = crypto::kdf(secret, transcript, session_key_info(suite_id), 144);
+    const WipeOnExit<std::vector<uint8_t>> okm_wipe{ &okm };
 
     SessionKeys keys;
     const auto  send_off = responder ? 72 : 0; // BA or AB
@@ -115,6 +128,17 @@ SessionKeys derive_keys(const std::vector<uint8_t>& x1,
 }
 
 } // namespace
+
+SessionKeys::~SessionKeys()
+{
+    // Audit L7: wipe the key material when the session (or any copy) dies.
+    crypto::secure_zeroize(k_enc);
+    crypto::secure_zeroize(k_mac);
+    crypto::secure_zeroize(nonce_base);
+    crypto::secure_zeroize(k_enc_r);
+    crypto::secure_zeroize(k_mac_r);
+    crypto::secure_zeroize(nonce_base_r);
+}
 
 std::vector<uint8_t> transcript_1(const HandshakeInitMsg& init)
 {
@@ -200,8 +224,12 @@ SessionKeys responder_finish(const HandshakeInitMsg&     init,
     resp_out.sig    = identity.sign(t2);
 
     // X1 = ECDH(B.IKpriv, A.epkpub); X2 = ECDH(B.epkBpriv, A.IKpub)
-    const auto x1 = identity.ecdh(a_epk);
-    const auto x2 = ephemeral.ecdh(a_ik);
+    std::vector<uint8_t> x1 = identity.ecdh(a_epk);
+    std::vector<uint8_t> x2 = ephemeral.ecdh(a_ik);
+    // Audit L7: the ECDH secrets are wiped on scope exit (derive_keys copies
+    // what it needs into the returned SessionKeys before that happens).
+    const WipeOnExit<std::vector<uint8_t>> x1_wipe{ &x1 };
+    const WipeOnExit<std::vector<uint8_t>> x2_wipe{ &x2 };
     return derive_keys(x1, x2, t2, /*responder=*/true, chosen);
 }
 
@@ -244,8 +272,12 @@ SessionKeys initiator_finish(const HandshakeInitMsg&     init,
         throw ProtocolError(gettext("handshake: peer fingerprint does not match the expected one"));
 
     // X1 = ECDH(A.epkApriv, B.IKpub); X2 = ECDH(A.IKpriv, B.epkBpub)
-    const auto x1 = ephemeral.ecdh(b_ik);
-    const auto x2 = identity.ecdh(b_epk);
+    std::vector<uint8_t> x1 = ephemeral.ecdh(b_ik);
+    std::vector<uint8_t> x2 = identity.ecdh(b_epk);
+    // Audit L7: the ECDH secrets are wiped on scope exit (derive_keys copies
+    // what it needs into the returned SessionKeys before that happens).
+    const WipeOnExit<std::vector<uint8_t>> x1_wipe{ &x1 };
+    const WipeOnExit<std::vector<uint8_t>> x2_wipe{ &x2 };
     return derive_keys(x1, x2, t2, /*responder=*/false, resp.suite);
 }
 

@@ -50,8 +50,11 @@ void Session::validate_keys(const SessionKeys& k)
         throw ProtocolError(gettext("session: wrong key sizes"));
 }
 
-Session::Session(SessionKeys keys, std::vector<uint8_t> my_fp, std::vector<uint8_t> peer_fp) :
-    keys_(std::move(keys)), my_fp_(std::move(my_fp)), peer_fp_(std::move(peer_fp))
+// The keys parameter is a const reference: SessionKeys has a user-declared
+// destructor (audit L7 zeroization), so its implicit move constructor is
+// suppressed and a by-value parameter would copy twice anyway.
+Session::Session(const SessionKeys& keys, std::vector<uint8_t> my_fp, std::vector<uint8_t> peer_fp) :
+    keys_(keys), my_fp_(std::move(my_fp)), peer_fp_(std::move(peer_fp))
 {
     crypto::init();
     validate_keys(keys_);

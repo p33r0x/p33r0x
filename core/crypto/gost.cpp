@@ -373,6 +373,15 @@ std::vector<uint8_t> random_bytes(size_t n)
     return out;
 }
 
+void secure_zeroize(void* data, size_t len)
+{ OPENSSL_cleanse(data, len); }
+
+void secure_zeroize(std::string& s)
+{ OPENSSL_cleanse(s.data(), s.size()); }
+
+void secure_zeroize(std::vector<uint8_t>& v)
+{ OPENSSL_cleanse(v.data(), v.size()); }
+
 // --- KeyPair ---
 
 KeyPair::KeyPair() = default;

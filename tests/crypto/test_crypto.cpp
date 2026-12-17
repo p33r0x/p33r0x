@@ -199,6 +199,53 @@ TEST(KeyPair, EcdhKdfAeadChain)
     EXPECT_NE(kdf(sba, bytes("other transcript"), bytes("p33r0x v1 keys"), 64), ks);
 }
 
+// Audit L9: a peer-supplied public key that is not a valid curve point must
+// be rejected (invalid-curve / small-subgroup defense) — either at SPKI
+// decode or at derive time. Corrupting x of a valid key yields a point that
+// (almost certainly) does not satisfy the curve equation.
+TEST(KeyPair, EcdhRejectsOffCurvePeerKey)
+{
+    const KeyPair        alice = KeyPair::generate();
+    const KeyPair        bob   = KeyPair::generate();
+    std::vector<uint8_t> xy    = bob.pub_raw();
+    xy[0] ^= 0x01; // corrupt the least-significant byte of x
+    EXPECT_THROW(
+            {
+                const KeyPair attacker = KeyPair::public_from_raw(xy);
+                alice.ecdh(attacker);
+            },
+            CryptoError);
+}
+
+// Audit L9: the all-zero point (0,0) satisfies the curve equation but is not
+// a valid public key (degenerate): decode or derive must reject it.
+TEST(KeyPair, EcdhRejectsZeroPoint)
+{
+    const KeyPair              alice = KeyPair::generate();
+    const std::vector<uint8_t> zero(128, 0);
+    EXPECT_THROW(
+            {
+                const KeyPair attacker = KeyPair::public_from_raw(zero);
+                alice.ecdh(attacker);
+            },
+            CryptoError);
+}
+
+// Audit L7: secure_zeroize must actually erase the buffers (OPENSSL_cleanse
+// is not optimized away by the compiler).
+TEST(Crypto, SecureZeroizeWipesBuffer)
+{
+    std::vector<uint8_t> v(64, 0xAB);
+    std::string          s(32, 's');
+    secure_zeroize(v.data(), v.size());
+    secure_zeroize(v);
+    secure_zeroize(s);
+    for (const uint8_t b : v)
+        EXPECT_EQ(b, 0);
+    for (const char c : s)
+        EXPECT_EQ(c, '\0');
+}
+
 TEST(Aead, Roundtrip)
 {
     const std::vector<uint8_t> kenc(32, 0x11);

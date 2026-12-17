@@ -29,6 +29,15 @@ namespace p33r0x::identity
 namespace
 {
 
+// RAII: wipe a secret buffer on scope exit, exception paths included
+// (audit L7). A pointer member keeps the guard free of reference members.
+template<typename T>
+struct WipeOnExit
+{
+    T* v;
+    ~WipeOnExit() { crypto::secure_zeroize(*v); }
+};
+
 constexpr std::string_view kMagic               = "P33R0XKEY\x01"; // 10 bytes
 constexpr uint8_t          kKdfIdPbkdf2Streebog = 1;
 constexpr size_t           kSaltSize            = 16;
@@ -83,7 +92,10 @@ void save_key_encrypted(const std::string& path, const crypto::KeyPair& kp, std:
     crypto::init();
     if (iterations == 0)
         throw IdentityError(gettext("keystore: iterations must be > 0"));
-    const std::string pem = kp.to_priv_pem(); // throws if there is no private key
+    std::string pem = kp.to_priv_pem(); // throws if there is no private key
+    // Audit L7: the plaintext PEM and the derived keys are wiped on scope
+    // exit (exception paths included).
+    const WipeOnExit<std::string> pem_wipe{ &pem };
 
     const auto salt  = crypto::random_bytes(kSaltSize);
     const auto nonce = crypto::random_bytes(kNonceSize);
@@ -96,9 +108,12 @@ void save_key_encrypted(const std::string& path, const crypto::KeyPair& kp, std:
     header.insert(header.end(), salt.begin(), salt.end());
     header.insert(header.end(), nonce.begin(), nonce.end());
 
-    const auto           k = crypto::pbkdf2_streebog(password, salt, iterations, 64);
-    std::vector<uint8_t> kenc(k.begin(), k.begin() + 32);
-    std::vector<uint8_t> kmac(k.begin() + 32, k.end());
+    std::vector<uint8_t> k = crypto::pbkdf2_streebog(password, salt, iterations, 64);
+    const WipeOnExit<std::vector<uint8_t>> k_wipe{ &k };
+    std::vector<uint8_t>                   kenc(k.begin(), k.begin() + 32);
+    const WipeOnExit<std::vector<uint8_t>> kenc_wipe{ &kenc };
+    std::vector<uint8_t>                   kmac(k.begin() + 32, k.end());
+    const WipeOnExit<std::vector<uint8_t>> kmac_wipe{ &kmac };
 
     const std::span<const uint8_t> pem_span{ reinterpret_cast<const uint8_t*>(pem.data()), pem.size() };
     const auto sealed = crypto::aead_seal(kenc, kmac, nonce, header, pem_span);
@@ -113,8 +128,11 @@ void save_key_encrypted(const std::string& path, const crypto::KeyPair& kp, std:
 void save_key_plaintext(const std::string& path, const crypto::KeyPair& kp)
 {
     crypto::init();
-    const std::string          pem = kp.to_priv_pem();
-    const std::vector<uint8_t> data{ pem.begin(), pem.end() };
+    std::string pem = kp.to_priv_pem();
+    // Audit L7: the plaintext PEM and its copy are wiped on scope exit.
+    const WipeOnExit<std::string>          pem_wipe{ &pem };
+    std::vector<uint8_t>                   data{ pem.begin(), pem.end() };
+    const WipeOnExit<std::vector<uint8_t>> data_wipe{ &data };
     write_file_private(path, data);
 }
 
@@ -146,13 +164,19 @@ crypto::KeyPair load_key(const std::string& path, std::string_view password)
     std::vector<uint8_t> header(data.begin(), data.begin() + kHeaderSize);
     std::vector<uint8_t> sealed(data.begin() + kHeaderSize, data.end());
 
-    const auto k = crypto::pbkdf2_streebog(
+    std::vector<uint8_t> k = crypto::pbkdf2_streebog(
             password, { salt, kSaltSize }, static_cast<uint32_t>(iterations), 64);
-    std::vector<uint8_t> kenc(k.begin(), k.begin() + 32);
-    std::vector<uint8_t> kmac(k.begin() + 32, k.end());
+    const WipeOnExit<std::vector<uint8_t>> k_wipe{ &k };
+    std::vector<uint8_t>                   kenc(k.begin(), k.begin() + 32);
+    const WipeOnExit<std::vector<uint8_t>> kenc_wipe{ &kenc };
+    std::vector<uint8_t>                   kmac(k.begin() + 32, k.end());
+    const WipeOnExit<std::vector<uint8_t>> kmac_wipe{ &kmac };
 
     // Wrong password / corruption -> CryptoError from aead_open (tag mismatch).
-    auto pem = crypto::aead_open(kenc, kmac, { nonce, kNonceSize }, header, sealed);
+    std::vector<uint8_t> pem = crypto::aead_open(kenc, kmac, { nonce, kNonceSize }, header, sealed);
+    // Audit L7: the decrypted PEM is wiped after from_priv_pem copied it into
+    // the EVP_PKEY (the return expression is evaluated before the guards die).
+    const WipeOnExit<std::vector<uint8_t>> pem_wipe{ &pem };
     return crypto::KeyPair::from_priv_pem({ reinterpret_cast<const char*>(pem.data()), pem.size() });
 }
 

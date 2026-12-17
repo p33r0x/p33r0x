@@ -86,7 +86,7 @@ public:
      * \param peer_fp   peer fingerprint (32 bytes)
      * \endif
      */
-    Session(SessionKeys keys, std::vector<uint8_t> my_fp, std::vector<uint8_t> peer_fp);
+    Session(const SessionKeys& keys, std::vector<uint8_t> my_fp, std::vector<uint8_t> peer_fp);
 
     /**
      * \if RUSSIAN

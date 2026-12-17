@@ -58,20 +58,29 @@ namespace p33r0x::identity
  * \if RUSSIAN
  * \brief Число итераций PBKDF2 по умолчанию.
  *
+ * 200k (повышено со 100k, аудит L8): OWASP рекомендует ~600k итераций для
+ * PBKDF2-HMAC-SHA256; HMAC-Streebog-512 тяжелее на итерацию в несколько
+ * раз (бенчмарк на машине разработки, 2026-12-17: 100k ~ 1.1 с, 200k ~ 2.3 с,
+ * 500k ~ 5.8 с), поэтому 200k уже превышают бюджет OWASP для SHA-256 по
+ * wall-clock-времени, а задержка разблокировки при старте остаётся
+ * приемлемой.
+ *
  * Хранится в контейнере — старые контейнеры остаются читаемыми, число можно
- * повышать. Бенчмарк на машине разработки (2026-12-09, x86_64): 10k ~ 74 мс,
- * 100k ~ 660 мс, 500k ~ 3.4 с (HMAC-Streebog-512). 100k — компромисс между
- * стойкостью к перебору и задержкой разблокировки при старте.
+ * повышать.
  * \else
  * \brief Default PBKDF2 iteration count.
  *
+ * 200k (raised from 100k, audit L8): OWASP recommends ~600k iterations for
+ * PBKDF2-HMAC-SHA256; HMAC-Streebog-512 is several times heavier per
+ * iteration (dev-machine benchmark, 2026-12-17: 100k ~ 1.1 s, 200k ~ 2.3 s,
+ * 500k ~ 5.8 s), so 200k already exceed the OWASP SHA-256 budget in
+ * wall-clock time while keeping the startup unlock latency acceptable.
+ *
  * Stored in the container — old containers stay readable and the count can
- * be raised later. Benchmark on the dev machine (2026-12-09, x86_64): 10k
- * ~ 74 ms, 100k ~ 660 ms, 500k ~ 3.4 s (HMAC-Streebog-512). 100k is the
- * trade-off between brute-force resistance and unlock latency at startup.
+ * be raised later.
  * \endif
  */
-inline constexpr uint32_t kDefaultKdfIterations = 100'000;
+inline constexpr uint32_t kDefaultKdfIterations = 200'000;
 
 /**
  * \if RUSSIAN

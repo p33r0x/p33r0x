@@ -201,6 +201,44 @@ std::vector<uint8_t> random_bytes(size_t n);
 
 /**
  * \if RUSSIAN
+ * \brief Безопасное затирание памяти (OPENSSL_cleanse — компилятор не может
+ *        оптимизировать запись). Для секретов (пароли, ключи, PEM, производные
+ *        материалы) после использования (аудит L7).
+ *
+ * Ограничение: закрытые ключи внутри EVP_PKEY управляет OpenSSL — их
+ * затирание при освобождении зависит от провайдера и не гарантируется API.
+ * \else
+ * \brief Secure memory wipe (OPENSSL_cleanse — the compiler cannot optimize
+ *        the writes away). For secrets (passwords, keys, PEM, derived
+ *        material) after use (audit L7).
+ *
+ * Limitation: private-key material inside an EVP_PKEY is managed by OpenSSL;
+ * its zeroization on release depends on the provider and is not guaranteed
+ * by the API.
+ * \endif
+ */
+void secure_zeroize(void* data, size_t len);
+
+/**
+ * \if RUSSIAN
+ * \brief То же secure_zeroize для std::string (аудит L7).
+ * \else
+ * \brief The same secure_zeroize for std::string (audit L7).
+ * \endif
+ */
+void secure_zeroize(std::string& s);
+
+/**
+ * \if RUSSIAN
+ * \brief То же secure_zeroize для std::vector<uint8_t> (аудит L7).
+ * \else
+ * \brief The same secure_zeroize for std::vector<uint8_t> (audit L7).
+ * \endif
+ */
+void secure_zeroize(std::vector<uint8_t>& v);
+
+/**
+ * \if RUSSIAN
  * \brief Пара ключей ГОСТ Р 34.10-2012 (512 бит, параметроет A).
  *
  * Move-only (владеет EVP_PKEY). Копирование запрещено — используйте

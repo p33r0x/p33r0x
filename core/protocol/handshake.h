@@ -172,16 +172,26 @@ struct HandshakeRespMsg
  * \brief Сессионные ключи, раздельные по направлениям.
  *
  * Ключи и nonce_base — по 32/32/8 байт; каждое направление шифруется своим
- * ключом (key separation).
+ * ключом (key separation). Деструктор затирает ключевой материал (аудит L7).
  * \else
  * \brief Session keys, separated per direction.
  *
  * Keys and nonce_base are 32/32/8 bytes; each direction is encrypted with
- * its own key (key separation).
+ * its own key (key separation). The destructor wipes the key material
+ * (audit L7).
  * \endif
  */
 struct SessionKeys
 {
+    /**
+     * \if RUSSIAN
+     * \brief Деструктор: затирает все ключи и базы nonce (аудит L7).
+     * \else
+     * \brief Destructor: wipes all keys and nonce bases (audit L7).
+     * \endif
+     */
+    ~SessionKeys();
+
     /**
      * \if RUSSIAN
      * \brief Ключ шифрования направления "я -> пир" (32 байта).
