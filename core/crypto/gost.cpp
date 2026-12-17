@@ -62,7 +62,7 @@ std::string openssl_errors()
 EVP_MD* fetch_md(const char* name)
 {
     // pq=NULL: the "provider=gostprov" property query does not match (see
-    // docs/PHASE0.md); GOST algorithm names are unique system-wide.
+    // docs/PHASE0.en.md); GOST algorithm names are unique system-wide.
     EVP_MD* md = EVP_MD_fetch(nullptr, name, nullptr);
     if (!md)
         throw_ssl(name);
@@ -504,7 +504,7 @@ std::vector<uint8_t> KeyPair::pub_raw() const
 
 std::vector<uint8_t> KeyPair::fingerprint(uint16_t suite_id) const
 {
-    // Suite-bound fingerprint (VERSIONING.md §6.1): the little-endian suite
+    // Suite-bound fingerprint (VERSIONING.en.md §6.1): the little-endian suite
     // ID prefixes the public key so that fingerprints of different suites
     // are distinguishable and cannot collide.
     auto                 pub = pub_raw();

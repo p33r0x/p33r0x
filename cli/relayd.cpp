@@ -31,7 +31,7 @@
 //   p33r0x-relayd [--config PATH]
 //
 // Runtime log lines (stdout) are plain English operational telemetry; the
-// CLI surface (usage/version/errors) goes through gettext() (docs/I18N.md).
+// CLI surface (usage/version/errors) goes through gettext() (docs/I18N.en.md).
 
 #include "i18n.h"
 #include "net/rendezvous.h"

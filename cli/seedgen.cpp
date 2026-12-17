@@ -25,7 +25,7 @@
 //   p33r0x-seedgen [options] [CONFIG.yaml]
 //   p33r0x-seedgen --help | --version
 //
-// All user-facing strings go through gettext()/i18n::format() (docs/I18N.md).
+// All user-facing strings go through gettext()/i18n::format() (docs/I18N.en.md).
 
 #include "bootstrap/bootstrap.h"
 #include "bootstrap/dns_seed.h"

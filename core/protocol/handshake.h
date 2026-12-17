@@ -96,13 +96,13 @@ struct HandshakeInitMsg
      * \brief Список наборов инициатора по убыванию приоритета (1..kMaxSuites).
      *
      * Попадает в transcript_1, поэтому подпись A покрывает список —
-     * подменить/урезать его по пути нельзя (VERSIONING.md §4).
+     * подменить/урезать его по пути нельзя (VERSIONING.ru.md §4).
      * \else
      * \brief The initiator's suite list in decreasing priority order
      *        (1..kMaxSuites).
      *
      * Part of transcript_1, so A's signature covers the list — it cannot be
-     * swapped or truncated in transit (VERSIONING.md §4).
+     * swapped or truncated in transit (VERSIONING.en.md §4).
      * \endif
      */
     std::vector<uint16_t> suites;
@@ -155,13 +155,13 @@ struct HandshakeRespMsg
      *
      * Попадает в transcript_2, поэтому подпись B покрывает выбор — его
      * нельзя подменить; инициатор проверяет suite in suites из подписанного
-     * transcript_1 (VERSIONING.md §4).
+     * transcript_1 (VERSIONING.en.md §4).
      * \else
      * \brief The suite the responder chose from the initiator's list.
      *
      * Part of transcript_2, so B's signature covers the choice — it cannot
      * be swapped; the initiator checks suite in suites from the signed
-     * transcript_1 (VERSIONING.md §4).
+     * transcript_1 (VERSIONING.en.md §4).
      * \endif
      */
     uint16_t suite = 0;
@@ -243,10 +243,10 @@ struct SessionKeys
     /**
      * \if RUSSIAN
      * \brief ID согласованного криптографического набора (набор фиксирован на всю жизнь
-     * сессии; VERSIONING.md §4).
+     * сессии; VERSIONING.ru.md §4).
      * \else
      * \brief The negotiated crypto-suite ID (the suite is fixed for the whole
-     * life of the session; VERSIONING.md §4).
+     * life of the session; VERSIONING.en.md §4).
      * \endif
      */
     uint16_t suite = 0;

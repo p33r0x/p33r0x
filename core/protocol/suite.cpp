@@ -25,7 +25,7 @@ namespace p33r0x::protocol
 namespace
 {
 
-// The suite registry (VERSIONING.md §3). A suite is added here when it is
+// The suite registry (VERSIONING.en.md §3). A suite is added here when it is
 // implemented and passes the test vectors; the ID ranges stay reserved
 // until then. Future (hybrid/PQ) suites are NOT pre-specified.
 const std::array<SuiteDescriptor, 1> kRegistry = { {

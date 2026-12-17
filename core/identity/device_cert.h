@@ -80,11 +80,11 @@ struct DeviceCert
     /**
      * \if RUSSIAN
      * \brief ID криптографического набора, ключом которого подписан сертификат
-     *        (VERSIONING.md §5): получатель знает, каким ключом и каким
+     *        (VERSIONING.ru.md §5): получатель знает, каким ключом и каким
      *        хешем проверять запись — из suite_id сертификата.
      * \else
      * \brief The crypto-suite ID whose key signed the certificate
-     *        (VERSIONING.md §5): the recipient knows which key and which
+     *        (VERSIONING.en.md §5): the recipient knows which key and which
      *        hash to verify the record with — from the certificate's
      *        suite_id.
      * \endif
@@ -111,13 +111,13 @@ struct DeviceCert
      * \if RUSSIAN
      * \brief Каноническое подписываемое тело.
      *
-     * Формат (версия тела 2, VERSIONING.md §5): ver(1)=2 ||
+     * Формат (версия тела 2, VERSIONING.ru.md §5): ver(1)=2 ||
      * suite_id(2 LE) || device_pub(128) || identity_fp(32) ||
      * issued_at(8 LE). Bump версии тела — демонстрация правила §2.
      * \else
      * \brief The canonical signable body.
      *
-     * Format (body version 2, VERSIONING.md §5): ver(1)=2 ||
+     * Format (body version 2, VERSIONING.en.md §5): ver(1)=2 ||
      * suite_id(2 LE) || device_pub(128) || identity_fp(32) ||
      * issued_at(8 LE). The body version bump demonstrates the §2 rule.
      * \endif
@@ -131,13 +131,13 @@ struct DeviceCert
  *
  * issued_at = 0 — подставить текущее время. Набор сертификата —
  * crypto::kSuiteGost512V1 (ключом какого набора заверена запись, тот и
- * проверяет; VERSIONING.md §5).
+ * проверяет; VERSIONING.ru.md §5).
  * \else
  * \brief Create a certificate: the identity key signs the body.
  *
  * issued_at = 0 means "use the current time". The certificate's suite is
  * crypto::kSuiteGost512V1 (the record is verified with the key of the suite
- * that attested it; VERSIONING.md §5).
+ * that attested it; VERSIONING.en.md §5).
  * \endif
  */
 DeviceCert create_device_cert(const crypto::KeyPair& identity,

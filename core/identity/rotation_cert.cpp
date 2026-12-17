@@ -75,7 +75,7 @@ RotationCert create_rotation_cert(const crypto::KeyPair&   old_identity,
     crypto::init();
     RotationCert cert;
     cert.old_fp = old_identity.fingerprint();
-    // The new fingerprint is computed under the new suite (VERSIONING.md
+    // The new fingerprint is computed under the new suite (VERSIONING.en.md
     // §6.1): the new public key is imported and fingerprinted with new_suite.
     const crypto::KeyPair new_pub = crypto::KeyPair::public_from_raw(new_ikpub);
     cert.new_fp                   = new_pub.fingerprint(new_suite);
@@ -104,7 +104,7 @@ bool verify_rotation_cert(const RotationCert& cert, const crypto::KeyPair& old_i
     if (!old_identity_pub.verify(body, cert.sig_old))
         return false;
     // (2) Self-consistency: new_fp must be the fingerprint of new_ikpub
-    // under new_suite (VERSIONING.md §6.2).
+    // under new_suite (VERSIONING.en.md §6.2).
     crypto::KeyPair new_pub;
     try
     {

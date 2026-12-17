@@ -21,7 +21,7 @@
  *
  * Криптографический набор — именованный номерной набор алгоритмов (подпись, KEM, хеш, AEAD,
  * KDF), выбранный при handshake и фиксированный на всю жизнь сессии.
- * Подробно: docs/VERSIONING.md (§3 реестр, §4 согласование, §6 привязка
+ * Подробно: docs/VERSIONING.ru.md (§3 реестр, §4 согласование, §6 привязка
  * отпечатка к набору).
  * \else
  * \file
@@ -29,7 +29,7 @@
  *
  * A suite is a named numbered set of algorithms (signature, KEM, hash,
  * AEAD, KDF) negotiated at the handshake and fixed for the whole life of
- * the session. Details: docs/VERSIONING.md (§3 registry, §4 negotiation,
+ * the session. Details: docs/VERSIONING.en.md (§3 registry, §4 negotiation,
  * §6 fingerprint binding to the suite).
  * \endif
  */
@@ -47,9 +47,9 @@ namespace p33r0x::protocol
 
 /**
  * \if RUSSIAN
- * \brief Идентичность набора: число u16 (реестр ID — VERSIONING.md §3).
+ * \brief Идентичность набора: число u16 (реестр ID — VERSIONING.ru.md §3).
  * \else
- * \brief A suite identity: a u16 number (the ID registry — VERSIONING.md §3).
+ * \brief A suite identity: a u16 number (the ID registry — VERSIONING.en.md §3).
  * \endif
  */
 using SuiteId = uint16_t;
@@ -68,13 +68,13 @@ inline constexpr size_t kMaxSuites = 16;
  * \brief ID набора GOST-512-V1 (текущий, v1).
  *
  * Числовое значение определено в crypto::kSuiteGost512V1, потому что вывод
- * отпечатка привязан к набору (VERSIONING.md §6.1), а crypto не может
+ * отпечатка привязан к набору (VERSIONING.ru.md §6.1), а crypto не может
  * зависеть от этого слоя; здесь — псевдоним для реестра.
  * \else
  * \brief The GOST-512-V1 suite ID (the current one, v1).
  *
  * The numeric value is defined in crypto::kSuiteGost512V1 because the
- * fingerprint derivation is bound to the suite (VERSIONING.md §6.1) and
+ * fingerprint derivation is bound to the suite (VERSIONING.en.md §6.1) and
  * crypto cannot depend on this layer; here it is an alias for the registry.
  * \endif
  */

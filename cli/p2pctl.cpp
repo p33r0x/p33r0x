@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://gnu.org>.
 
-// p33r0x-p2pctl — the p33r0x console client (phase 1 of PLAN.md).
+// p33r0x-p2pctl — the p33r0x console client (phase 1 of PLAN.en.md).
 //
 // Modes:
 //   p33r0x-p2pctl listen [--port N] [--bind HOST] [identity options]
@@ -27,7 +27,7 @@
 // text chat over the encrypted session until either side disconnects.
 //
 // All user-facing strings go through gettext()/i18n::format() (see
-// docs/I18N.md); msgids are English, translations in po/<lang>.po.
+// docs/I18N.en.md); msgids are English, translations in po/<lang>.po.
 
 #include "crypto/gost.h"
 #include "i18n.h"

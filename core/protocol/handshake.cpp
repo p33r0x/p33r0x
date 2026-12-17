@@ -46,7 +46,7 @@ void validate_init(const HandshakeInitMsg& m)
 }
 
 // Append the suite list to a transcript/wire buffer: u8 count || u16 LE id
-// each (VERSIONING.md §4).
+// each (VERSIONING.en.md §4).
 void push_suites(std::vector<uint8_t>& v, const std::vector<uint16_t>& suites)
 {
     v.push_back(static_cast<uint8_t>(suites.size()));
@@ -65,7 +65,7 @@ void validate_resp(const HandshakeRespMsg& m)
 }
 
 // Domain info string of the session-key KDF, taken from the negotiated
-// suite (VERSIONING.md §3). Points at a string literal (stable storage).
+// suite (VERSIONING.en.md §3). Points at a string literal (stable storage).
 std::span<const uint8_t> session_key_info(SuiteId suite_id)
 {
     const SuiteDescriptor* d = find_suite(suite_id);
@@ -203,7 +203,7 @@ SessionKeys responder_finish(const HandshakeInitMsg&     init,
 
     // Suite negotiation: the first suite of A's list that B knows (B's
     // supported set = the registry). Fail-closed if there is no common suite
-    // — no implicit fallback to a weaker suite (VERSIONING.md §4).
+    // — no implicit fallback to a weaker suite (VERSIONING.en.md §4).
     SuiteId chosen = 0;
     for (const uint16_t id : init.suites)
     {

@@ -23,7 +23,7 @@ namespace p33r0x::identity
 namespace
 {
 
-// Body version 2 (VERSIONING.md §5): ver(1) || suite_id(2) || device_pub
+// Body version 2 (VERSIONING.en.md §5): ver(1) || suite_id(2) || device_pub
 // || identity_fp || issued_at. The version bump demonstrates the §2 rule.
 constexpr uint8_t kCertVersion = 2;
 constexpr size_t  kBodySize    = 1 + 2 + 128 + 32 + 8; // 171
@@ -87,7 +87,7 @@ bool verify_device_cert(const DeviceCert& cert, const crypto::KeyPair& identity_
     if (cert.sig.size() != 128)
         return false;
     // The fingerprint in the certificate must match the fingerprint of the
-    // verifying key under the certificate's suite (VERSIONING.md §5/§6.1).
+    // verifying key under the certificate's suite (VERSIONING.en.md §5/§6.1).
     const auto fp = identity_pub.fingerprint(cert.suite);
     if (fp != cert.identity_fp)
         return false;

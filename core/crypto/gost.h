@@ -22,7 +22,7 @@
  * Все примитивы: ГОСТ Р 34.10-2012 (512 бит, параметроет A), Стрибог-256/512,
  * Кузнечик-CTR, ВКО-подобная выработка секрета (ECDHE X-координата).
  *
- * ВАЖНЫЕ ОСОБЕННОСТИ ПРОВАЙДЕРА (проверено в Фазе 0, см. docs/PHASE0.md):
+ * ВАЖНЫЕ ОСОБЕННОСТИ ПРОВАЙДЕРА (проверено в Фазе 0, см. docs/PHASE0.ru.md):
  *  - property-запрос "provider=gostprov" НЕ работает — используем pq=NULL
  *    (имена gost-алгоритмов уникальны);
  *  - хеши fetch-ятся каноническими именами md_gost12_512 / md_gost12_256
@@ -42,7 +42,7 @@
  * All primitives: GOST R 34.10-2012 (512-bit, paramset A), Streebog-256/512,
  * Kuznechik-CTR, VKO-like secret derivation (ECDHE X-coordinate).
  *
- * IMPORTANT PROVIDER QUIRKS (verified in Phase 0, see docs/PHASE0.md):
+ * IMPORTANT PROVIDER QUIRKS (verified in Phase 0, see docs/PHASE0.en.md):
  *  - the "provider=gostprov" property query does NOT work — we use pq=NULL
  *    (GOST algorithm names are unique);
  *  - hashes are fetched by canonical names md_gost12_512 / md_gost12_256
@@ -95,17 +95,17 @@ public:
  * \brief ID криптографического набора GOST-512-V1 (текущий, v1).
  *
  * Числовое значение определено здесь, а не в protocol/suite.h, потому что
- * вывод отпечатка (KeyPair::fingerprint) привязан к набору (VERSIONING.md
+ * вывод отпечатка (KeyPair::fingerprint) привязан к набору (VERSIONING.ru.md
  * §6.1), а crypto не может зависеть от слоя protocol. Реестр наборов —
- * protocol::kSuiteGost512V1 (псевдоним) и docs/VERSIONING.md §3.
+ * protocol::kSuiteGost512V1 (псевдоним) и docs/VERSIONING.ru.md §3.
  * \else
  * \brief The GOST-512-V1 crypto-suite ID (the current one, v1).
  *
  * The numeric value is defined here, not in protocol/suite.h, because the
  * fingerprint derivation (KeyPair::fingerprint) is bound to the suite
- * (VERSIONING.md §6.1) and crypto cannot depend on the protocol layer.
+ * (VERSIONING.en.md §6.1) and crypto cannot depend on the protocol layer.
  * The suite registry is protocol::kSuiteGost512V1 (an alias) and
- * docs/VERSIONING.md §3.
+ * docs/VERSIONING.en.md §3.
  * \endif
  */
 inline constexpr uint16_t kSuiteGost512V1 = 0x0001;
@@ -349,14 +349,14 @@ public:
      * \if RUSSIAN
      * \brief Отпечаток: 32 байта = Стрибог-512(suite_id_le || pub_raw)[0:32].
      *
-     * Отпечаток привязан к криптографическому набору (VERSIONING.md §6.1): отпечатки
+     * Отпечаток привязан к криптографическому набору (VERSIONING.ru.md §6.1): отпечатки
      * разных наборов различимы и не коллизируют. По умолчанию — набор v1
      * (GOST-512); вызывающий для ключа другого набора обязан передать его ID
      * явно. Display-формат (format_fingerprint) не меняется.
      * \else
      * \brief Fingerprint: 32 bytes = Streebog-512(suite_id_le || pub_raw)[0:32].
      *
-     * The fingerprint is bound to the crypto suite (VERSIONING.md §6.1):
+     * The fingerprint is bound to the crypto suite (VERSIONING.en.md §6.1):
      * fingerprints of different suites are distinguishable and do not
      * collide. The default is the v1 suite (GOST-512); a caller handling a
      * key of another suite must pass its ID explicitly. The display format

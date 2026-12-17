@@ -19,9 +19,9 @@ messages carry a TTL (7 days by default).
 - TTL for undelivered messages (and for network records)
 - basic group chats (invite, fan-out, group key rotation)
 - crypto agility: versioned protocol + numbered crypto suites, designed for a
-  future migration to post-quantum algorithms (docs/VERSIONING.md)
+  future migration to post-quantum algorithms (docs/VERSIONING.en.md)
 - localization (gettext): English msgids in the code, Russian catalog (po/ru.po),
-  graceful English fallback when the locale/catalog is missing (docs/I18N.md)
+  graceful English fallback when the locale/catalog is missing (docs/I18N.en.md)
 - clients: Linux (Qt 6), Android (Qt 6); iOS — optional, later
 - v1 data: text and files; calls/voice are reserved in the protocol, not implemented
 - license: GPL-3.0-or-later
@@ -33,9 +33,9 @@ messages carry a TTL (7 days by default).
 - Kuznechik-CTR + HMAC-Streebog-512 (Encrypt-then-MAC) — message AEAD
 - ECDH (34.10) + HKDF-Streebog bound to the handshake transcript — session keys
 - PBKDF2-HMAC-Streebog-512 — password-wrapped key containers
-- Provider: gost-engine 3.x as an OpenSSL 3.4+/4.x provider (details: docs/PHASE0.md)
+- Provider: gost-engine 3.x as an OpenSSL 3.4+/4.x provider (details: docs/PHASE0.en.md)
 
-Versioning and crypto agility (PLAN §3.7, docs/VERSIONING.md): the protocol carries
+Versioning and crypto agility (PLAN §3.7, docs/VERSIONING.en.md): the protocol carries
 a version byte and negotiates a numbered crypto suite (u16) inside the signed
 handshake transcript — algorithms can be replaced (including a post-quantum
 migration via hybrid GOST+PQ suites) without breaking the protocol, identities
@@ -87,7 +87,7 @@ in translations).
 
 Workflow: add a string -> `cmake --build build/dev --target pot` ->
 `--target po-merge` -> translate the new entries in `po/ru.po` -> build.
-Applications call `p33r0x::i18n::init()` once at startup. Details: `docs/I18N.md`.
+Applications call `p33r0x::i18n::init()` once at startup. Details: `docs/I18N.en.md`.
 
 ## Installation
 
@@ -168,13 +168,13 @@ cmake --build build/dev --target doc-ru  # Russian only
 
 Result: `build/dev/docs/en/html` and `build/dev/docs/ru/html`.
 
-Project documents (in Russian):
+Project documents (bilingual — .ru.md / .en.md pairs):
 
-- `PLAN.md` — detailed development plan (architecture, crypto, protocol, phases)
-- `docs/VERSIONING.md` — protocol versioning and crypto agility (suites, PQ migration)
-- `docs/I18N.md` — gettext localization: design, workflow, integration
-- `docs/RISKS.md` — risk register
-- `docs/PHASE0.md` — GOST stack verification results (gost-engine)
+- `PLAN.ru.md` / `PLAN.en.md` — detailed development plan (architecture, crypto, protocol, phases)
+- `docs/VERSIONING.ru.md` / `docs/VERSIONING.en.md` — protocol versioning and crypto agility (suites, PQ migration)
+- `docs/I18N.ru.md` / `docs/I18N.en.md` — gettext localization: design, workflow, integration
+- `docs/RISKS.ru.md` / `docs/RISKS.en.md` — risk register
+- `docs/PHASE0.ru.md` / `docs/PHASE0.en.md` — GOST stack verification results (gost-engine)
 - `tests/phase0/` — primitive PoC tests (CLI + EVP API)
 
 ## Status
@@ -213,13 +213,13 @@ records) and via the rendezvous relay (step B). The >= 70% direct-connection
 success rate is measured on real networks (VPS); symmetric NATs will fall back
 to relays — packet forwarding comes with onion routing (phase 3).
 
-The fingerprint is bound to the crypto suite (docs/VERSIONING.md §6.1); the
-phase checklist (VERSIONING.md §10) is closed: the versioning and crypto
+The fingerprint is bound to the crypto suite (docs/VERSIONING.en.md §6.1); the
+phase checklist (VERSIONING.en.md §10) is closed: the versioning and crypto
 agility infrastructure is in place — suite negotiation in signed handshake
 transcripts and a rotation certificate for key rotation.
 
 **Next**: verification on real NATs (phase 2 acceptance), then phase 3 —
-onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.md §11.
+onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.en.md §11.
 
 ## Community
 

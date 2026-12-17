@@ -21,7 +21,7 @@
  *
  * Смена ключа/набора идентичности меняет отпечаток; непрерывность обеспечивается
  * сертификатом, подписанным СТАРЫМ ключом и связывающим старый и новый
- * отпечатки (VERSIONING.md §6.2). Правило принятия: sig_old валидна ключом,
+ * отпечатки (VERSIONING.ru.md §6.2). Правило принятия: sig_old валидна ключом,
  * которому контакт уже доверяет; цепочка ротаций проверяется по звену.
  * \else
  * \file
@@ -29,7 +29,7 @@
  *
  * Changing the identity key/suite changes the fingerprint; continuity is
  * provided by a certificate signed by the OLD key that binds the old and
- * the new fingerprints (VERSIONING.md §6.2). Acceptance rule: sig_old is
+ * the new fingerprints (VERSIONING.en.md §6.2). Acceptance rule: sig_old is
  * valid under the key the contact already trusts; a rotation chain is
  * verified link by link.
  * \endif
@@ -52,13 +52,13 @@ namespace p33r0x::identity
  *
  * Публикуется в DHT (с TTL) и рассылается контактам/устройствам. Подпись
  * sig_old покрывает каноническое тело; new_fp вычисляется по new_ikpub под
- * new_suite ( VERSIONING.md §6.2).
+ * new_suite ( VERSIONING.en.md §6.2).
  * \else
  * \brief A rotation certificate: the old key attests the new one.
  *
  * Published to the DHT (with TTL) and sent to contacts/devices. The sig_old
  * signature covers the canonical body; new_fp is computed from new_ikpub
- * under new_suite (VERSIONING.md §6.2).
+ * under new_suite (VERSIONING.en.md §6.2).
  * \endif
  */
 struct RotationCert
@@ -89,9 +89,9 @@ struct RotationCert
     std::vector<uint8_t> new_fp;
     /**
      * \if RUSSIAN
-     * \brief ID криптографического набора НОВОГО ключа (VERSIONING.md §6).
+     * \brief ID криптографического набора НОВОГО ключа (VERSIONING.ru.md §6).
      * \else
-     * \brief The crypto-suite ID of the NEW key (VERSIONING.md §6).
+     * \brief The crypto-suite ID of the NEW key (VERSIONING.en.md §6).
      * \endif
      */
     uint16_t new_suite = 0;
@@ -162,14 +162,14 @@ RotationCert create_rotation_cert(const crypto::KeyPair&   old_identity,
  * \if RUSSIAN
  * \brief Проверка ротационного сертификата.
  *
- * Два условия (VERSIONING.md §6.2): (1) sig_old валидна ключом
+ * Два условия (VERSIONING.ru.md §6.2): (1) sig_old валидна ключом
  * old_identity_pub по каноническому телу; (2) new_fp ==
  * fingerprint(new_ikpub, new_suite) — сертификат самосогласован. На любом
  * несоответствии возвращает false (не бросает).
  * \else
  * \brief Verify a rotation certificate.
  *
- * Two conditions (VERSIONING.md §6.2): (1) sig_old is valid under
+ * Two conditions (VERSIONING.en.md §6.2): (1) sig_old is valid under
  * old_identity_pub over the canonical body; (2) new_fp ==
  * fingerprint(new_ikpub, new_suite) — the certificate is self-consistent.
  * Returns false on any mismatch (does not throw).

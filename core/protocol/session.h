@@ -131,11 +131,11 @@ public:
     /**
      * \if RUSSIAN
      * \brief ID согласованного криптографического набора (набор фиксирован на всю жизнь
-     * сессии; VERSIONING.md §4). Живые конверты suite_id не несут — набор
+     * сессии; VERSIONING.ru.md §4). Живые конверты suite_id не несут — набор
      * известен из контекста сессии.
      * \else
      * \brief The negotiated crypto-suite ID (the suite is fixed for the whole
-     * life of the session; VERSIONING.md §4). Live envelopes do not carry
+     * life of the session; VERSIONING.en.md §4). Live envelopes do not carry
      * suite_id — the suite is known from the session context.
      * \endif
      */
