@@ -336,6 +336,11 @@ void MdnsBeacon::handle_packet(const uint8_t* data, std::size_t len)
         if (msg.contact.id == local_id_)
             return; // Own packet echoed by the multicast loop.
         const std::lock_guard<std::mutex> lock(mutex_);
+        // Audit L5: cap the table — a LAN flood of announces with fresh node
+        // ids must not grow it without bound. New entries beyond the cap are
+        // rejected; re-announces of known peers still refresh.
+        if (peers_.size() >= kMaxPeers && !peers_.contains(msg.contact.id))
+            return;
         peers_[msg.contact.id] = { msg.contact.endpoint, now_ms() };
     }
     else if (msg.type == MdnsType::Query)
@@ -388,6 +393,9 @@ std::vector<dht::NodeContact> mdns_discover(const std::string& interface, uint64
             continue;
         if (msg.type != MdnsType::Announce)
             continue; // Skip queries (including our own, looped back).
+        // Audit L5: the same cap as the beacon's peer table.
+        if (seen.size() >= kMaxPeers && !seen.contains(msg.contact.id))
+            continue;
         seen[msg.contact.id] = msg.contact;
     }
 

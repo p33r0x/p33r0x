@@ -27,8 +27,10 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,7 +78,8 @@ std::vector<std::string_view> split_tokens(std::string_view s)
 }
 
 // Parse an unsigned decimal integer (all digits). out is left unchanged on
-// error. `max_digits` guards against overflow of absurdly long inputs.
+// error. Overflow is checked per digit: 20 digits can exceed UINT64_MAX, so
+// the length guard alone is not enough (audit L3).
 bool parse_uint(std::string_view tok, uint64_t& out)
 {
     if (tok.empty() || tok.size() > 20)
@@ -86,7 +89,10 @@ bool parse_uint(std::string_view tok, uint64_t& out)
     {
         if (c < '0' || c > '9')
             return false;
-        value = (value * 10) + static_cast<uint64_t>(c - '0');
+        const uint64_t digit = static_cast<uint64_t>(c - '0');
+        if (value > (UINT64_MAX - digit) / 10)
+            return false; // the next step would overflow
+        value = (value * 10) + digit;
     }
     out = value;
     return true;
@@ -123,10 +129,12 @@ bool valid_host_token(std::string_view tok)
 {
     if (tok.empty() || tok.size() > 255)
         return false;
-    return std::ranges::all_of(tok, [](char c) {
-        const unsigned uc = static_cast<unsigned char>(c);
-        return uc >= 0x21 && uc <= 0x7e; // printable, no space, no DEL, ASCII only
-    });
+    return std::ranges::all_of(tok,
+                               [](char c)
+                               {
+                                   const unsigned uc = static_cast<unsigned char>(c);
+                                   return uc >= 0x21 && uc <= 0x7e; // printable, no space, no DEL, ASCII only
+                               });
 }
 
 } // namespace
@@ -383,6 +391,10 @@ std::vector<dht::NodeContact> irc_discover(const IrcDiscovery& cfg)
         conn.send_line("PRIVMSG " + cfg.channel + " :" + std::string(kListCmd));
 
         const uint64_t deadline = system_now_ms() + static_cast<uint64_t>(kDiscoverRecvTimeoutMs);
+        // Audit L6: dedup by node id and cap the table — a malicious or
+        // compromised bot server must not make the client accumulate an
+        // unbounded number of contacts.
+        std::set<dht::NodeId> seen;
         for (;;)
         {
             if (system_now_ms() >= deadline)
@@ -398,7 +410,12 @@ std::vector<dht::NodeContact> irc_discover(const IrcDiscovery& cfg)
             dht::NodeContact contact;
             if (parse_peer(body, contact))
             {
-                contacts.push_back(contact);
+                if (seen.insert(contact.id).second)
+                {
+                    contacts.push_back(contact);
+                    if (contacts.size() >= kMaxDiscoveredContacts)
+                        break; // the cap: we have enough, drop the rest
+                }
                 continue;
             }
             uint64_t count = 0;

@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -264,18 +265,17 @@ TEST(IrcFormat, ParseAnnouncementRejectsBadHost)
     std::string esc_host = "ho";
     esc_host.push_back('\x1b');
     esc_host += "st";
-    EXPECT_FALSE(
-        bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1000 " + esc_host + " 1", 0, 0, out));
+    EXPECT_FALSE(bootstrap::parse_announcement(
+            "!p33r0x-seed " + hex + " 1000 " + esc_host + " 1", 0, 0, out));
     // A non-ASCII (UTF-8) host: rejected (IDNs arrive as ASCII punycode).
     const std::string utf_host = "h\xc3\xa9st";
-    EXPECT_FALSE(
-        bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1000 " + utf_host + " 1", 0, 0, out));
+    EXPECT_FALSE(bootstrap::parse_announcement(
+            "!p33r0x-seed " + hex + " 1000 " + utf_host + " 1", 0, 0, out));
     // An over-long host (> 255 bytes): rejected.
     EXPECT_FALSE(bootstrap::parse_announcement(
-        "!p33r0x-seed " + hex + " 1000 " + std::string(300, 'a') + " 1", 0, 0, out));
+            "!p33r0x-seed " + hex + " 1000 " + std::string(300, 'a') + " 1", 0, 0, out));
     // A valid hostname is still accepted.
-    ASSERT_TRUE(bootstrap::parse_announcement(
-        "!p33r0x-seed " + hex + " 1000 example.com 1", 0, 0, out));
+    ASSERT_TRUE(bootstrap::parse_announcement("!p33r0x-seed " + hex + " 1000 example.com 1", 0, 0, out));
     EXPECT_EQ(out.endpoint.host, "example.com");
 }
 
@@ -289,8 +289,7 @@ TEST(IrcFormat, ParsePeerRejectsBadHost)
     cr_host += "st";
     EXPECT_FALSE(bootstrap::parse_peer("!p33r0x-peer " + hex + " " + cr_host + " 1", out));
     // An over-long host: rejected.
-    EXPECT_FALSE(
-        bootstrap::parse_peer("!p33r0x-peer " + hex + " " + std::string(256, 'a') + " 1", out));
+    EXPECT_FALSE(bootstrap::parse_peer("!p33r0x-peer " + hex + " " + std::string(256, 'a') + " 1", out));
     // A valid host is still accepted.
     ASSERT_TRUE(bootstrap::parse_peer("!p33r0x-peer " + hex + " 10.0.0.9 1", out));
     EXPECT_EQ(out.endpoint.host, "10.0.0.9");
@@ -328,6 +327,21 @@ TEST(IrcFormat, ParseListEnd)
     EXPECT_FALSE(bootstrap::parse_list_end("!p33r0x-end", count));
     EXPECT_FALSE(bootstrap::parse_list_end("!p33r0x-end 7 8", count));
     EXPECT_FALSE(bootstrap::parse_list_end("!p33r0x-end abc", count));
+}
+
+// Audit L3: a 20-digit token must not silently overflow uint64 (the length
+// guard alone is not enough); UINT64_MAX itself is still accepted.
+TEST(IrcFormat, ParseRejectsOverflowingNumbers)
+{
+    uint64_t count = 0;
+    EXPECT_FALSE(bootstrap::parse_list_end("!p33r0x-end 99999999999999999999", count));
+    const std::string hex = dht::NodeId::from_data(bytes("node-ovf")).to_hex();
+    dht::NodeContact  out;
+    EXPECT_FALSE(bootstrap::parse_announcement(
+            "!p33r0x-seed " + hex + " 99999999999999999999 10.0.0.1 1", 0, 0, out));
+    // The largest uint64 (20 digits, no overflow) is still accepted.
+    ASSERT_TRUE(bootstrap::parse_list_end("!p33r0x-end 18446744073709551615", count));
+    EXPECT_EQ(count, 18446744073709551615ULL);
 }
 
 TEST(IrcFormat, IsListQuery)
@@ -382,7 +396,7 @@ TEST(IrcDiscover, CollectsPeersFromBot)
         make_contact("bot-peer-1", "192.168.1.10", 4200),
         make_contact("bot-peer-2", "seed.p33r0x.io", 5000),
     };
-    const MockIrcBot         bot(peers);
+    const MockIrcBot        bot(peers);
     bootstrap::IrcDiscovery cfg;
     cfg.enabled = true;
     cfg.server  = "127.0.0.1";
@@ -399,6 +413,34 @@ TEST(IrcDiscover, CollectsPeersFromBot)
     EXPECT_EQ(contacts[1].endpoint.port, 5000);
     // irc_discover must have answered the bot's PING (proves PONG handling).
     EXPECT_TRUE(bot.pong_received());
+}
+
+// Audit L6: irc_discover deduplicates by node id and caps the collected
+// contacts — a malicious bot server must not make the client accumulate an
+// unbounded number of contacts.
+TEST(IrcDiscover, DedupsAndCapsCollectedContacts)
+{
+    constexpr std::size_t         kCap = bootstrap::kMaxDiscoveredContacts;
+    std::vector<dht::NodeContact> peers;
+    peers.reserve(kCap + 100);
+    for (std::size_t i = 0; i < kCap + 60; i++)
+        peers.push_back(make_contact("flood-" + std::to_string(i), "10.9.0.1", 4200));
+    // Duplicates of existing ids (different endpoints): must be dropped.
+    for (int i = 0; i < 40; i++)
+        peers.push_back(make_contact("flood-" + std::to_string(i), "10.9.0.2", 4201));
+    const MockIrcBot        bot(peers);
+    bootstrap::IrcDiscovery cfg;
+    cfg.enabled = true;
+    cfg.server  = "127.0.0.1";
+    cfg.port    = bot.port();
+    cfg.channel = "#p33r0x";
+
+    const std::vector<dht::NodeContact> contacts = bootstrap::irc_discover(cfg);
+    EXPECT_EQ(contacts.size(), kCap); // the cap: the rest is not collected
+    std::set<dht::NodeId> seen;
+    for (const dht::NodeContact& c : contacts)
+        seen.insert(c.id);
+    EXPECT_EQ(seen.size(), contacts.size()); // all ids unique
 }
 
 TEST(IrcDiscover, DisabledSourceYieldsNothing)

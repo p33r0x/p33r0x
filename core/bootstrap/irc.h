@@ -61,6 +61,7 @@
 #include "dht/node_id.h"
 #include "net/tcp.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -68,6 +69,20 @@
 
 namespace p33r0x::bootstrap
 {
+
+/**
+ * \if RUSSIAN
+ * \brief Кап собранных контактов в irc_discover: вредоносный/скомпрометированный
+ *        бот-сервер не должен заставить клиента аккумулировать неограниченное
+ *        число контактов (аудит L6). Дубликаты по node_id отбрасываются.
+ * \else
+ * \brief The cap of collected contacts in irc_discover: a malicious or
+ *        compromised bot server must not make the client accumulate an
+ *        unbounded number of contacts (audit L6). Duplicates by node id are
+ *        dropped.
+ * \endif
+ */
+inline constexpr std::size_t kMaxDiscoveredContacts = 10240;
 
 /**
  * \if RUSSIAN

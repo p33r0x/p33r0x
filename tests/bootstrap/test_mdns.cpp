@@ -32,6 +32,11 @@
 
 #include <gtest/gtest.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -197,6 +202,60 @@ TEST(MdnsBeacon, TwoBeaconsHearEachOther)
 
     EXPECT_TRUE(find_by_id(peers_b, a.id) != nullptr) << "beacon B did not hear beacon A";
     EXPECT_TRUE(find_by_id(peers_a, b.id) != nullptr) << "beacon A did not hear beacon B";
+}
+
+// Audit L5: a LAN flood of announces with unique node ids must not grow the
+// beacon's peer table beyond kMaxPeers (new entries beyond the cap are
+// rejected; the table stays bounded).
+TEST(MdnsBeacon, PeerTableIsCappedUnderFlood)
+{
+    const dht::NodeContact beacon_contact = make_contact("mdns-cap-beacon", "192.0.2.20", 4500);
+    bootstrap::MdnsBeacon  beacon(beacon_contact.id,
+                                  beacon_contact.endpoint,
+                                  /*interface=*/"127.0.0.1",
+                                  /*announce_interval_ms=*/300,
+                                  /*peer_ttl_ms=*/30000);
+    beacon.start();
+    sleep_ms(100);
+
+    // A raw sender flooding the group with unique announces over loopback.
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_GE(fd, 0);
+    struct in_addr iface{};
+    iface.s_addr = htonl(0x7f000001); // 127.0.0.1: send over loopback
+    ::setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &iface, sizeof(iface));
+    const int ttl = 1;
+    ::setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+    struct sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port   = htons(bootstrap::kMdnsMulticastPort);
+    const std::string group(bootstrap::kMdnsMulticastGroup);
+    ASSERT_EQ(1, ::inet_pton(AF_INET, group.c_str(), &dst.sin_addr));
+
+    // Flood in rounds with unique ids: the kernel may drop datagrams when
+    // the beacon's receive queue overflows (they are accounted at ~800 B
+    // each), so several rounds guarantee the table reaches the cap. The cap
+    // itself must never be exceeded.
+    constexpr std::size_t kPerRound = bootstrap::kMaxPeers + 64;
+    std::size_t           sent      = 0;
+    for (int round = 0; round < 3; round++)
+    {
+        for (std::size_t i = 0; i < kPerRound; i++)
+        {
+            const dht::NodeContact flood =
+                    make_contact("flood-" + std::to_string(sent++), "192.0.2.30", 4501);
+            const std::vector<uint8_t> pkt = bootstrap::encode_announce(flood);
+            const ssize_t              n   = ::sendto(
+                    fd, pkt.data(), pkt.size(), 0, reinterpret_cast<const struct sockaddr*>(&dst), sizeof(dst));
+            ASSERT_EQ(n, static_cast<ssize_t>(pkt.size()));
+        }
+        sleep_ms(700); // let the beacon drain the queue
+    }
+    ::close(fd);
+
+    const std::vector<dht::NodeContact> peers = beacon.peers();
+    beacon.stop();
+    EXPECT_EQ(peers.size(), bootstrap::kMaxPeers); // bounded AND the cap is reached
 }
 
 TEST(MdnsDiscover, InvalidInterfaceYieldsEmpty)

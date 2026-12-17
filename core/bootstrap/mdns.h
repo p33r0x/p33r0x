@@ -121,6 +121,20 @@ inline constexpr uint16_t kMdnsMulticastPort = 4201;
 
 /**
  * \if RUSSIAN
+ * \brief Кап таблицы пиров маяка/дискавери: LAN-флуд с уникальными node_id
+ *        не растит таблицу сверх капа (аудит L5). Сверх капа новые записи
+ *        отклоняются; существующие (повторный анонс) — обновляются.
+ * \else
+ * \brief The peer-table cap of the beacon/discovery: a LAN flood with unique
+ *        node ids cannot grow the table beyond the cap (audit L5). New
+ *        entries beyond the cap are rejected; existing ones (re-announce)
+ *        still refresh.
+ * \endif
+ */
+inline constexpr std::size_t kMaxPeers = 1024;
+
+/**
+ * \if RUSSIAN
  * \brief Интервал периодического переанонса маяка, мс.
  * \else
  * \brief The beacon's periodic re-announce interval, ms.
