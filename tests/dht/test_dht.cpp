@@ -638,3 +638,43 @@ TEST(DhtNode, ConcurrentServingAndRefreshIsRaceFree)
     // still consistent: the served record is present.
     EXPECT_TRUE(a->has_local(key));
 }
+
+// --- replicate_stored() (active re-replication of held records) ---
+
+TEST(DhtNode, ReplicateStoredReReplicatesToClosest)
+{
+    TestNet  net;
+    DhtNode* a = net.add(id_with_byte(0, 0x01), 3);
+    DhtNode* b = net.add(id_with_byte(0, 0x02), 3);
+    connect(a, b);
+
+    // a holds a record (as if a peer stored it on a); b does not have it yet.
+    const NodeId key = NodeId::from_data(bytes("replicate-me"));
+    const Record rec = make_record(key, bytes("v"), 9, /*expires=*/200000);
+    ASSERT_TRUE(a->rpc_store(rec));
+    ASSERT_TRUE(a->has_local(key));
+    ASSERT_FALSE(b->has_local(key));
+
+    // a re-replicates its stored records: b (among the k closest) gets a replica.
+    const std::size_t accepted = a->replicate_stored();
+
+    EXPECT_GE(accepted, 1u);
+    EXPECT_TRUE(b->has_local(key));
+}
+
+TEST(DhtNode, ReplicateStoredSkipsExpired)
+{
+    TestNet  net;
+    net.now = 1000;
+    DhtNode* a = net.add(id_with_byte(0, 0x01), 3);
+    DhtNode* b = net.add(id_with_byte(0, 0x02), 3);
+    connect(a, b);
+
+    const NodeId key = NodeId::from_data(bytes("exp-repl"));
+    const Record rec = make_record(key, bytes("v"), 9, /*expires=*/2000);
+    ASSERT_TRUE(a->rpc_store(rec)); // fresh at now = 1000
+
+    net.now = 3000; // the record is now expired (2000 <= 3000)
+    EXPECT_EQ(a->replicate_stored(), 0u);
+    EXPECT_FALSE(b->has_local(key));
+}

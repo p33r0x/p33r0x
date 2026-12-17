@@ -8,9 +8,11 @@ at once (PLAN §5.2–5.3):
 - **rendezvous relay** (always on) — the registry connecting peers behind NAT
   (registration by fingerprint, address exchange);
 - **DHT node** (`dht.enabled`) — a stable anchor of the distributed hash table
-  with a public IP: answers `FIND_NODE`/`STORE`/`GET` and actively maintains the
-  routing table (a background thread refreshes it periodically — discovering and
-  evicting nodes);
+  with a public IP: answers `FIND_NODE`/`STORE`/`GET` and actively participates —
+  a background thread maintains the routing table (discovering and evicting
+  nodes), re-replicates the records it holds, and — when `advertise_host` is set —
+  publishes the seed's own signed addr record (so the node is findable in the DHT
+  by node_id);
 - **addr-echo** (`addr_echo.enabled`) — a STUN-like UDP observed-address
   service (PLAN §5.2, step A).
 
@@ -89,6 +91,9 @@ dht:
   port: 4203             # DHT-RPC (TCP)
   k: 20                  # routing-table bucket size
   refresh_interval_ms: 60000   # background table-maintenance (refresh) interval
+  advertise_host: ""     # public IP to self-publish an addr record
+                         # (IP literal; "" = active store off)
+  advertise_port: 0      # port in the published record (0 = the DHT port)
   bootstrap: []          # optional: other DHT contacts {node_id, host, port}
 
 addr_echo:
@@ -211,7 +216,8 @@ discovery:
 - The daemon runs as the unprivileged user `p33r0x` (ports > 1024, config
   read-only); the account is `600`, the password lives in
   `/etc/p33r0x/relayd.env` (root, `600`).
-- The DHT role actively maintains its routing table (background refresh) and
-  answers `FIND_NODE`/`STORE`/`GET`. Record-replication participation and
-  learning peers from incoming traffic are the next steps (the latter changes
-  the DHT-RPC wire format).
+- The DHT role actively participates: it maintains the routing table
+  (background refresh), re-replicates the records it holds, and — when
+  `advertise_host` is set — publishes its own signed addr record. The only
+  remaining piece is learning peers from incoming traffic (a later step — it
+  changes the DHT-RPC wire format).

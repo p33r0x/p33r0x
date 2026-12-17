@@ -172,6 +172,26 @@ std::size_t DhtNode::refresh()
     return size_after > size_before ? size_after - size_before : 0;
 }
 
+std::size_t DhtNode::replicate_stored()
+{
+    // Snapshot the non-expired records under the lock; store() then re-replicates
+    // each to the current k closest nodes with its network I/O outside the lock.
+    std::vector<Record> records;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const uint64_t                    now = clock_();
+        for (const auto&                  entry : local_store_)
+        {
+            if (!entry.second.expired(now))
+                records.push_back(entry.second);
+        }
+    }
+    std::size_t accepted = 0;
+    for (const Record& r : records)
+        accepted += store(r);
+    return accepted;
+}
+
 void DhtNode::discover_peers(const NodeId& key, std::map<NodeId, Endpoint>& known, std::set<NodeId>& contacted)
 {
     for (int round = 0; round < kDefaultMaxRounds; ++round)

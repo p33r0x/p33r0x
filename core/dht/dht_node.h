@@ -326,6 +326,25 @@ public:
      */
     std::size_t refresh();
 
+    /**
+     * \if RUSSIAN
+     * \brief Активное поддержание хранимых записей: для каждой неистёкшей
+     *        записи локального хранилища заново реплицирует её на k ближайших
+     *        ответственных узлов (через транспорт), чтобы запись оставалась
+     *        доступной, даже если исходные реплики offline. Истёкшие записи
+     *        пропускаются. Сетевой I/O — вне блокировки. Потокобезопасно.
+     *        Возвращает суммарное число принятых пиром STORE.
+     * \else
+     * \brief Active maintenance of stored records: for each non-expired record
+     *        in the local store, re-replicates it to the k closest responsible
+     *        nodes (via the transport) so the record stays available even if the
+     *        original replicas went offline. Expired records are skipped. Network
+     *        I/O runs outside the lock. Thread-safe. Returns the total number of
+     *        STOREs accepted by peers.
+     * \endif
+     */
+    std::size_t replicate_stored();
+
 private:
     /**
      * \if RUSSIAN

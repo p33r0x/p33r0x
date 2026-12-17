@@ -54,11 +54,13 @@
 #include "identity/keystore.h"
 #include "net/addr_echo.h"
 #include "net/dht_transport.h"
+#include "net/peer_addr.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
 
 #include <yaml-cpp/yaml.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -180,6 +182,16 @@ struct DhtConfig
      * \if RUSSIAN \brief Интервал фонового обслуживания таблицы (refresh), мс. \else \brief The background table-maintenance (refresh) interval, ms. \endif
      */
     uint32_t refresh_interval_ms = kDefaultDhtRefreshMs;
+    /**
+     * \if RUSSIAN \brief Публичный адрес seed-узла для активной публикации своей
+     *        addr-записи в DHT (пусто — активный стор выключен). IP-литерал.
+     * \else \brief The seed node's public address for actively publishing its own addr record in the DHT (empty — active store off). An IP literal. \endif
+     */
+    std::string advertise_host;
+    /**
+     * \if RUSSIAN \brief Порт в публикуемой addr-записи (0 — порт DHT). \else \brief The port in the published addr record (0 — the DHT port). \endif
+     */
+    uint16_t advertise_port = 0;
 };
 
 /**
@@ -418,6 +430,19 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
                 path);
         cfg.dht.refresh_interval_ms = static_cast<uint32_t>(refresh);
     }
+    if (dht_node["advertise_host"])
+        cfg.dht.advertise_host =
+                yaml_as<std::string>(dht_node["advertise_host"], "dht.advertise_host", path);
+    if (dht_node["advertise_port"])
+    {
+        const uint64_t aport =
+                require_range(yaml_as<uint64_t>(dht_node["advertise_port"], "dht.advertise_port", path),
+                              0,
+                              65535,
+                              "dht.advertise_port",
+                              path);
+        cfg.dht.advertise_port = static_cast<uint16_t>(aport);
+    }
 
     const YAML::Node echo = root["addr_echo"];
     if (echo["enabled"])
@@ -492,44 +517,130 @@ crypto::KeyPair load_identity(const IdentityConfig& icfg)
     return identity::load_key(icfg.path, "");
 }
 
+// Wall-clock milliseconds since the epoch (for record timestamps).
+uint64_t now_ms()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+}
+
+// The " advertise HOST" log suffix (empty when the active store is off).
+std::string advertise_log_suffix(const std::string& host)
+{ return host.empty() ? std::string() : " advertise " + host; }
+
 /**
  * \if RUSSIAN
- * \brief Фоновое обслуживание DHT-таблицы: периодически вызывает node.refresh()
- *        (обнаружение/вытеснение узлов таблицы маршрутизации), пока демон не
- *        остановится. Спит мелкими шагами, чтобы остановка была отзывчивой.
- *        DhtNode потокобезопасен: refresh идёт параллельно с обслуживанием RPC.
+ * \brief Параметры фонового потока обслуживания DHT-узла.
  * \else
- * \brief Background DHT table maintenance: periodically calls node.refresh()
- *        (discovering/evicting routing-table nodes) until the daemon stops. Sleeps
- *        in small increments so shutdown stays prompt. DhtNode is thread-safe:
- *        refresh runs concurrently with RPC serving.
+ * \brief Parameters of the DHT node's background maintenance thread.
  * \endif
  */
-void dht_maintenance_loop(dht::DhtNode& node, uint32_t interval_ms)
+struct DhtMaintParams
 {
-    constexpr uint32_t kPollMs = 200;
+    /** \if RUSSIAN \brief Обслуживаемый узел. \else \brief The node being served. \endif */
+    dht::DhtNode* node;
+    /** \if RUSSIAN \brief Идентичность — для подписи своей addr-записи. \else \brief The identity, for signing the seed's own addr record. \endif */
+    const crypto::KeyPair* identity;
+    /** \if RUSSIAN \brief Публичный адрес для активного стора (пусто — выключен). \else \brief Public address for the active store (empty — off). \endif */
+    std::string advertise_host;
+    /** \if RUSSIAN \brief Порт в addr-записи (0 — dht_port). \else \brief The port in the addr record (0 — dht_port). \endif */
+    uint16_t advertise_port;
+    /** \if RUSSIAN \brief Порт DHT (запасной для advertise_port). \else \brief The DHT port (fallback for advertise_port). \endif */
+    uint16_t dht_port;
+    /** \if RUSSIAN \brief Интервал цикла обслуживания, мс. \else \brief The maintenance-cycle interval, ms. \endif */
+    uint32_t interval_ms;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Опубликовать (и подписать) свою addr-запись seed-узла в DHT, чтобы
+ *        клиенты находили его по node_id. Адрес разбирается из `host`
+ *        (IP-литерал). Ложь, если хост не разбирается. Бросает CryptoError /
+ *        NetError при сбое.
+ * \else
+ * \brief Publish (and sign) the seed node's own addr record in the DHT so clients
+ *        find it by node_id. The address is parsed from `host` (an IP literal).
+ *        False if the host does not parse. Throws CryptoError / NetError on failure.
+ * \endif
+ */
+bool publish_seed_address(dht::DhtNode&          node,
+                          const crypto::KeyPair& identity,
+                          const std::string&     host,
+                          uint16_t               port,
+                          uint64_t               ts_ms)
+{
+    uint8_t                 family = 0;
+    std::array<uint8_t, 16> addr{};
+    if (!net::parse_host_to_bytes(host, family, addr))
+        return false;
+    net::ObservedAddr observed;
+    observed.host   = host;
+    observed.family = family;
+    observed.addr   = addr;
+    observed.port   = port;
+    node.store(net::make_addr_record(identity, observed, ts_ms));
+    return true;
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Фоновое обслуживание DHT-узла: каждый цикл обновляет таблицу
+ *        маршрутизации (refresh), ре-реплицирует хранимые записи и (если задан
+ *        advertise_host) заново публикует свою addr-запись (раз в TTL/2).
+ *        Переходные ошибки пропускают цикл (демон не должен умирать от капризного
+ *        пира). Спит мелкими шагами, чтобы остановка была отзывчивой. DhtNode
+ *        потокобезопасен: всё идёт параллельно с обслуживанием RPC.
+ * \else
+ * \brief Background DHT node maintenance: each cycle refreshes the routing table,
+ *        re-replicates the stored records and (when advertise_host is set)
+ *        re-publishes the seed's own addr record (once per TTL/2). Transient
+ *        errors skip the cycle (the daemon must not die on a flaky peer). Sleeps in
+ *        small increments so shutdown stays prompt. DhtNode is thread-safe: this
+ *        runs concurrently with RPC serving.
+ * \endif
+ */
+void dht_maintenance_loop(const DhtMaintParams& p)
+{
+    constexpr uint32_t kPollMs      = 200;
+    uint64_t           next_publish = 0; // publish on the first cycle (prompt at startup)
     while (!g_stop.load())
     {
-        for (uint32_t elapsed = 0; elapsed < interval_ms && !g_stop.load(); elapsed += kPollMs)
+        try
+        {
+            p.node->refresh();
+            const uint64_t now = now_ms();
+            if (!p.advertise_host.empty() && now >= next_publish)
+            {
+                const uint16_t port = p.advertise_port != 0 ? p.advertise_port : p.dht_port;
+                static_cast<void>(publish_seed_address(*p.node, *p.identity, p.advertise_host, port, now));
+                next_publish = now + net::kPeerAddrRefreshMs;
+            }
+            p.node->replicate_stored();
+        }
+        catch (const std::exception&) // NOLINT(bugprone-empty-catch)
+        {
+            // Transient network/transport error (a flaky peer, a timeout): skip
+            // this cycle; the next one retries. The daemon must not die on a
+            // maintenance error, so it is deliberately not re-thrown.
+        }
+        // Wait out the interval in small increments so shutdown stays prompt.
+        for (uint32_t elapsed = 0; elapsed < p.interval_ms && !g_stop.load(); elapsed += kPollMs)
             std::this_thread::sleep_for(std::chrono::milliseconds(kPollMs));
-        if (g_stop.load())
-            break;
-        node.refresh();
     }
 }
 
 // Start the DHT serving and maintenance threads. If the second creation throws,
 // stop and join the first (destroying a joinable thread would terminate).
-void start_dht_threads(net::DhtTcpServer* server,
-                       dht::DhtNode*      node,
-                       uint32_t           refresh_ms,
-                       std::thread&       serving,
-                       std::thread&       maintenance)
+void start_dht_threads(net::DhtTcpServer*    server,
+                       const DhtMaintParams& maint,
+                       std::thread&          serving,
+                       std::thread&          maintenance)
 {
     serving = std::thread([server] { server->run(); });
     try
     {
-        maintenance = std::thread([node, refresh_ms] { dht_maintenance_loop(*node, refresh_ms); });
+        maintenance = std::thread([maint] { dht_maintenance_loop(maint); });
     }
     catch (...)
     {
@@ -622,23 +733,25 @@ int main(int argc, char** argv)
         // servers are up (below), so a bind failure cannot strand a running thread.
         // Destruction order: the transport outlives the node, the node the server.
         std::unique_ptr<net::TcpTransport> dht_transport;
+        std::unique_ptr<crypto::KeyPair> dht_identity; // kept alive: maintenance signs the addr record
         std::unique_ptr<dht::DhtNode>      dht_node;
         std::unique_ptr<net::DhtTcpServer> dht_server;
         std::thread                        dht_thread;       // serving RPCs
-        std::thread                        dht_maint_thread; // background refresh
+        std::thread                        dht_maint_thread; // background maintenance
         if (cfg.dht.enabled)
         {
-            const crypto::KeyPair id      = load_identity(cfg.identity);
-            const dht::NodeId     node_id = dht::node_id_from_public_key(id);
-            dht_transport                 = std::make_unique<net::TcpTransport>();
+            dht_identity = std::make_unique<crypto::KeyPair>(load_identity(cfg.identity));
+            const dht::NodeId node_id = dht::node_id_from_public_key(*dht_identity);
+            dht_transport             = std::make_unique<net::TcpTransport>();
             const dht::Endpoint endpoint{ cfg.dht.host, cfg.dht.port };
             dht_node = std::make_unique<dht::DhtNode>(node_id, *dht_transport, cfg.dht.k, nullptr, endpoint);
             const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);
             net::TcpListener  listener = net::TcpListener::listen_on(cfg.dht.host, cfg.dht.port);
             dht_server = std::make_unique<net::DhtTcpServer>(*dht_node, std::move(listener), cfg.dht.host);
             std::cout << "p33r0x-relayd dht on " << (cfg.dht.host.empty() ? "0.0.0.0" : cfg.dht.host)
-                      << ":" << dht_server->port() << " node_id " << node_id.to_hex() << " contacts "
-                      << joined << " refresh_ms " << cfg.dht.refresh_interval_ms << "\n";
+                      << ":" << dht_server->port() << " node_id " << node_id.to_hex()
+                      << " contacts " << joined << " refresh_ms " << cfg.dht.refresh_interval_ms
+                      << advertise_log_suffix(cfg.dht.advertise_host) << "\n";
         }
 
         // Rendezvous relay (always on).
@@ -662,8 +775,12 @@ int main(int argc, char** argv)
 
         // All fallible construction is done; start the DHT threads.
         if (dht_server)
-            start_dht_threads(
-                    dht_server.get(), dht_node.get(), cfg.dht.refresh_interval_ms, dht_thread, dht_maint_thread);
+        {
+            const DhtMaintParams maint{ dht_node.get(),         dht_identity.get(),
+                                        cfg.dht.advertise_host, cfg.dht.advertise_port,
+                                        cfg.dht.port,           cfg.dht.refresh_interval_ms };
+            start_dht_threads(dht_server.get(), maint, dht_thread, dht_maint_thread);
+        }
 
         static_cast<void>(std::signal(SIGINT, handle_signal));
         static_cast<void>(std::signal(SIGTERM, handle_signal));
