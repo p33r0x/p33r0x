@@ -742,7 +742,9 @@ int main(int argc, char** argv)
         {
             dht_identity = std::make_unique<crypto::KeyPair>(load_identity(cfg.identity));
             const dht::NodeId node_id = dht::node_id_from_public_key(*dht_identity);
-            dht_transport             = std::make_unique<net::TcpTransport>();
+            // The transport signs every request with the node's id, so peers the
+            // seed queries (and the seed itself, when others query it) learn it.
+            dht_transport = std::make_unique<net::TcpTransport>(node_id);
             const dht::Endpoint endpoint{ cfg.dht.host, cfg.dht.port };
             dht_node = std::make_unique<dht::DhtNode>(node_id, *dht_transport, cfg.dht.k, nullptr, endpoint);
             const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);

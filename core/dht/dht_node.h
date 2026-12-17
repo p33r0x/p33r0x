@@ -193,6 +193,19 @@ public:
 
     /**
      * \if RUSSIAN
+     * \brief Извест ли узел таблице маршрутизации. Потокобезопасный вариант
+     *        (в отличие от routing_table().known): под мьютексом, поэтому его
+     *        можно звать из другого потока, пока узел обслуживает запросы.
+     * \else
+     * \brief Whether the node is known to the routing table. A thread-safe
+     *        variant (unlike routing_table().known): taken under the mutex, so
+     *        it can be called from another thread while the node serves requests.
+     * \endif
+     */
+    bool has_neighbor(const NodeId& id) const;
+
+    /**
+     * \if RUSSIAN
      * \brief Локальный идентификатор узла.
      * \else
      * \brief The node's local identifier.

@@ -504,32 +504,7 @@ void RendezvousServer::prune_finished_threads()
 }
 
 bool RendezvousServer::observed_peer_address(const TcpConnection& conn, std::string& host, uint16_t& port)
-{
-    sockaddr_storage addr{};
-    socklen_t        len = sizeof(addr);
-    if (::getpeername(conn.fd(), reinterpret_cast<sockaddr*>(&addr), &len) != 0)
-        return false;
-    std::array<char, INET6_ADDRSTRLEN> buf{};
-    if (addr.ss_family == AF_INET)
-    {
-        const auto* sin = reinterpret_cast<sockaddr_in*>(&addr);
-        if (::inet_ntop(AF_INET, &sin->sin_addr, buf.data(), buf.size()) == nullptr)
-            return false;
-        host = buf.data();
-        port = ::ntohs(sin->sin_port);
-        return true;
-    }
-    if (addr.ss_family == AF_INET6)
-    {
-        const auto* sin6 = reinterpret_cast<sockaddr_in6*>(&addr);
-        if (::inet_ntop(AF_INET6, &sin6->sin6_addr, buf.data(), buf.size()) == nullptr)
-            return false;
-        host = buf.data();
-        port = ::ntohs(sin6->sin6_port);
-        return true;
-    }
-    return false;
-}
+{ return conn.peer_address(host, port); }
 
 // --- RendezvousClient ---
 

@@ -12,7 +12,7 @@ at once (PLAN §5.2–5.3):
   a background thread maintains the routing table (discovering and evicting
   nodes), re-replicates the records it holds, and — when `advertise_host` is set —
   publishes the seed's own signed addr record (so the node is findable in the DHT
-  by node_id);
+  by node_id); it learns peers from incoming requests;
 - **addr-echo** (`addr_echo.enabled`) — a STUN-like UDP observed-address
   service (PLAN §5.2, step A).
 
@@ -217,7 +217,7 @@ discovery:
   read-only); the account is `600`, the password lives in
   `/etc/p33r0x/relayd.env` (root, `600`).
 - The DHT role actively participates: it maintains the routing table
-  (background refresh), re-replicates the records it holds, and — when
-  `advertise_host` is set — publishes its own signed addr record. The only
-  remaining piece is learning peers from incoming traffic (a later step — it
-  changes the DHT-RPC wire format).
+  (background refresh), re-replicates the records it holds, publishes its own
+  signed addr record (when `advertise_host` is set), and learns peers from
+  incoming requests. DHT-RPC requests carry the sender's node_id — the wire
+  format changed pre-launch, so old and new nodes are incompatible.

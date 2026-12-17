@@ -82,6 +82,12 @@ std::size_t DhtNode::join(const std::vector<NodeContact>& contacts)
 const RoutingTable& DhtNode::routing_table() const
 { return table_; }
 
+bool DhtNode::has_neighbor(const NodeId& id) const
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return table_.known(id);
+}
+
 const NodeId& DhtNode::local_id() const
 { return local_; }
 
@@ -180,7 +186,7 @@ std::size_t DhtNode::replicate_stored()
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const uint64_t                    now = clock_();
-        for (const auto&                  entry : local_store_)
+        for (const auto& entry : local_store_)
         {
             if (!entry.second.expired(now))
                 records.push_back(entry.second);

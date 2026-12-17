@@ -146,12 +146,14 @@ public:
 
     /**
      * \if RUSSIAN
-     * \brief Построить клиент с заданным таймаутом RPC, мс.
+     * \brief Построить клиент: локальный node_id (вставляется в каждый запрос,
+     *        чтобы сервер мог узнать пира) и таймаут RPC, мс.
      * \else
-     * \brief Build a client with the given RPC timeout, ms.
+     * \brief Build a client: the local node_id (inserted into every request so
+     *        the server can learn the peer) and the RPC timeout, ms.
      * \endif
      */
-    explicit TcpTransport(int timeout_ms = kDefaultTimeoutMs);
+    explicit TcpTransport(dht::NodeId local = {}, int timeout_ms = kDefaultTimeoutMs);
 
     /**
      * \if RUSSIAN
@@ -189,9 +191,19 @@ public:
 private:
     /**
      * \if RUSSIAN
+     * \brief Локальный node_id — вставляется в каждый запрос (сервер учит
+     *        пира по нему и его observed-адресу соединения).
+     * \else
+     * \brief The local node_id — inserted into every request (the server learns
+     *        the peer by it and the connection's observed address).
+     * \endif
+     */
+    dht::NodeId local_id_;
+    /**
+     * \if RUSSIAN
      * \brief Таймаут RPC, мс (0 — без таймаута).
      * \else
-     * \brief The RPC timeout, ms (0 = no timeout).
+     * \brief The RPC timeout, ms (0 — no timeout).
      * \endif
      */
     int timeout_ms_;

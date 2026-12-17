@@ -152,6 +152,23 @@ public:
     /** \if RUSSIAN \brief Закрыть соединение (идемпотентно). \else \brief Close the connection (idempotent). \endif */
     void close();
 
+    /**
+     * \if RUSSIAN
+     * \brief Наблюдаемый адрес удалённой стороны соединения (getpeername):
+     *        текстовый хост + порт. Ложь, если сокет закрыт или адрес не
+     *        разбирается. Нужно серверам, чтобы узнавать пира, подключившегося
+     *        к ним (адрес такой, его видит сервер — для пиров за NAT это
+     *        публичный адрес, а не локальный).
+     * \else
+     * \brief The observed address of the connection's remote side (getpeername):
+     *        a textual host + port. False if the socket is closed or the address
+     *        does not parse. Needed by servers to learn a peer that connected to
+     *        them (the address as the server sees it — for a peer behind NAT this
+     *        is the public address, not the local one).
+     * \endif
+     */
+    bool peer_address(std::string& host, uint16_t& port) const;
+
 private:
     /**
      * \if RUSSIAN

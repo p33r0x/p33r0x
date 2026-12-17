@@ -18,6 +18,7 @@
 
 #include "i18n.h"
 
+#include <arpa/inet.h> // inet_ntop, INET6_ADDRSTRLEN
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -197,6 +198,34 @@ void TcpConnection::set_timeouts(int send_ms, int recv_ms) const
 {
     if (fd_ >= 0)
         apply_timeouts(fd_, send_ms, recv_ms);
+}
+
+bool TcpConnection::peer_address(std::string& host, uint16_t& port) const
+{
+    sockaddr_storage addr{};
+    socklen_t        len = sizeof(addr);
+    if (fd_ < 0 || ::getpeername(fd_, reinterpret_cast<sockaddr*>(&addr), &len) != 0)
+        return false;
+    std::array<char, INET6_ADDRSTRLEN> buf{};
+    if (addr.ss_family == AF_INET)
+    {
+        const auto* sin = reinterpret_cast<sockaddr_in*>(&addr);
+        if (::inet_ntop(AF_INET, &sin->sin_addr, buf.data(), buf.size()) == nullptr)
+            return false;
+        host = buf.data();
+        port = ::ntohs(sin->sin_port);
+        return true;
+    }
+    if (addr.ss_family == AF_INET6)
+    {
+        const auto* sin6 = reinterpret_cast<sockaddr_in6*>(&addr);
+        if (::inet_ntop(AF_INET6, &sin6->sin6_addr, buf.data(), buf.size()) == nullptr)
+            return false;
+        host = buf.data();
+        port = ::ntohs(sin6->sin6_port);
+        return true;
+    }
+    return false;
 }
 
 void TcpConnection::send_frame(std::span<const uint8_t> data) const

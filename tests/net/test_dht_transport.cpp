@@ -134,6 +134,7 @@ public:
     uint16_t             port() const { return port_; }
     const dht::NodeId&   server_id() const { return server_id_; }
     const dht::Endpoint& server_endpoint() const { return server_endpoint_; }
+    const dht::DhtNode&  node() const { return *server_node_; }
 
 private:
     NullTransport                      null_transport_;
@@ -175,15 +176,40 @@ TEST(DhtTcpTransport, FindNodesCarriesContactsOverTcp)
     const dht::Endpoint dummy_ep{ "10.0.0.1", 1234 };
     // Seed the server table before its thread starts.
     const TcpTestEnv       env(dht::NodeId::from_data(bytes("server2")), { { dummy, dummy_ep } });
-    net::TcpTransport      transport;
+    const dht::NodeId      client_id = dht::NodeId::from_data(bytes("client2"));
+    net::TcpTransport      transport(client_id);
     const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
     const dht::NodeId      target = dht::NodeId::from_data(bytes("target"));
 
     const std::vector<dht::NodeContact> contacts = transport.find_nodes(server_contact, target, 5);
-    ASSERT_EQ(contacts.size(), 1u);
-    EXPECT_EQ(contacts[0].id, dummy);
-    EXPECT_EQ(contacts[0].endpoint.host, "10.0.0.1"); // address survives the wire
-    EXPECT_EQ(contacts[0].endpoint.port, 1234);
+    // The server also learned this client from the request, so the client may be
+    // among the contacts; find dummy and check its address survived the wire.
+    bool dummy_found = false;
+    for (const dht::NodeContact& c : contacts)
+    {
+        if (c.id == dummy)
+        {
+            dummy_found = true;
+            EXPECT_EQ(c.endpoint.host, "10.0.0.1");
+            EXPECT_EQ(c.endpoint.port, 1234);
+        }
+    }
+    EXPECT_TRUE(dummy_found);
+}
+
+// The server learns a requesting peer from its sender node_id + the observed
+// connection address (peer learning from incoming traffic).
+TEST(DhtTcpTransport, ServerLearnsPeerFromRequest)
+{
+    const TcpTestEnv       env(dht::NodeId::from_data(bytes("server-learn")));
+    const dht::NodeId      client_id = dht::NodeId::from_data(bytes("client-learn"));
+    net::TcpTransport      client(client_id);
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    const dht::NodeId      target = dht::NodeId::from_data(bytes("learn-target"));
+
+    ASSERT_FALSE(env.node().has_neighbor(client_id));
+    static_cast<void>(client.find_nodes(server_contact, target, 5));
+    EXPECT_TRUE(env.node().has_neighbor(client_id));
 }
 
 TEST(DhtTcpTransport, GetRecordOverTcp)

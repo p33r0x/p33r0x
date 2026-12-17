@@ -41,6 +41,10 @@ constexpr int kServerIoTimeoutMs = 30000;
 // 30 s receive timeout.
 constexpr int kPollWindowMs = 200;
 
+// Request header: the rpc type (1 byte) followed by the sender's node_id
+// (32 bytes), so the server can learn the requesting peer. The payload follows.
+constexpr std::size_t kRequestHeaderSize = 1 + dht::NodeId::kSize;
+
 // --- little-endian / field codec (local to this module) ---
 
 void push_u16_le(std::vector<uint8_t>& v, uint16_t x)
@@ -114,7 +118,10 @@ bool read_contact(std::span<const uint8_t> data, std::size_t& off, dht::NodeCont
 
 // --- TcpTransport (client) ---
 
-TcpTransport::TcpTransport(int timeout_ms) : timeout_ms_(timeout_ms) {}
+TcpTransport::TcpTransport(dht::NodeId local, int timeout_ms) :
+    local_id_(local), timeout_ms_(timeout_ms)
+{
+}
 
 std::vector<dht::NodeContact> TcpTransport::find_nodes(const dht::NodeContact& peer,
                                                        const dht::NodeId&      target,
@@ -126,6 +133,7 @@ std::vector<dht::NodeContact> TcpTransport::find_nodes(const dht::NodeContact& p
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
         req.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeReq));
+        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         push_node_id(req, target);
         push_u16_le(req, static_cast<uint16_t>(k)); // k is a bucket size (<= 256 in practice)
         conn.send_frame(req);
@@ -161,6 +169,7 @@ bool TcpTransport::store(const dht::NodeContact& peer, const dht::Record& record
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
         req.push_back(static_cast<uint8_t>(DhtRpcType::StoreReq));
+        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         const std::vector<uint8_t> rw = record.to_wire();
         req.insert(req.end(), rw.begin(), rw.end());
         conn.send_frame(req);
@@ -183,6 +192,7 @@ bool TcpTransport::get_record(const dht::NodeContact& peer, const dht::NodeId& k
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
         req.push_back(static_cast<uint8_t>(DhtRpcType::GetReq));
+        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         push_node_id(req, key);
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
@@ -341,12 +351,27 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     if (!readable)
         return; // stopped or the connection is gone; drop it without a response
     const std::vector<uint8_t> req = conn.recv_frame();
-    std::vector<uint8_t>       resp;
+    // The request carries the sender's node_id right after the rpc type; learn
+    // this peer (its observed connection address) so the routing table picks up
+    // live nodes from incoming traffic.
+    if (req.size() < kRequestHeaderSize)
+        return; // malformed: no response, the peer sees a close
+    std::vector<uint8_t> resp;
     {
-        // DhtNode is not thread-safe: serialize the RPC dispatch. The frame
-        // read above and the response write below stay OUTSIDE the lock, so
-        // a slow peer cannot hold up the other connections (audit M3).
+        // Serialize the learn+dispatch of this request against the other
+        // connections. The frame read above and the response write below stay
+        // OUTSIDE the lock, so a slow peer cannot hold up the others (audit M3).
+        // DhtNode is itself thread-safe; node_mutex_ keeps one request atomic.
         const std::lock_guard<std::mutex> lock(node_mutex_);
+        std::size_t                       off = 1;
+        dht::NodeId                       sender_id;
+        if (read_node_id(req, off, sender_id))
+        {
+            std::string peer_host;
+            uint16_t    peer_port = 0;
+            if (conn.peer_address(peer_host, peer_port))
+                node_.add_neighbor(sender_id, dht::Endpoint{ peer_host, peer_port });
+        }
         if (!dispatch_request(req, resp))
             return; // malformed / unknown: no response, the peer sees a close
     }
@@ -355,13 +380,13 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
 
 bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector<uint8_t>& resp) const
 {
-    if (req.empty())
+    if (req.size() < kRequestHeaderSize)
         return false;
     switch (static_cast<DhtRpcType>(req[0]))
     {
         case DhtRpcType::FindNodeReq:
         {
-            std::size_t off = 1;
+            std::size_t off = kRequestHeaderSize;
             dht::NodeId target;
             uint16_t    k = 0;
             if (!read_node_id(req, off, target) || !read_u16_le(req, off, k))
@@ -376,7 +401,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
         case DhtRpcType::StoreReq:
         {
             dht::Record                    rec;
-            const std::span<const uint8_t> body(req.begin() + 1, req.end());
+            const std::span<const uint8_t> body(req.begin() + kRequestHeaderSize, req.end());
             if (!dht::Record::from_wire(body, rec))
                 return false;
             const bool accepted = node_.rpc_store(rec);
@@ -386,7 +411,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
         }
         case DhtRpcType::GetReq:
         {
-            std::size_t off = 1;
+            std::size_t off = kRequestHeaderSize;
             dht::NodeId key;
             if (!read_node_id(req, off, key))
                 return false;
