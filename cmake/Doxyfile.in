@@ -15,7 +15,12 @@ PROJECT_BRIEF        = "P2P e2e-encrypted messenger with GOST crypto"
 
 # Document the core/ library (public API). Tests are not included.
 INPUT                = @PROJECT_SOURCE_DIR@/core
-FILE_PATTERNS        = *.h *.cpp
+# Headers only: the project documents its API in the headers (.cpp files
+# carry plain comments). With EXTRACT_ALL=NO doxygen drops the
+# undocumented .cpp files from the output but still links to them from
+# the .h pages - dead links; restricting FILE_PATTERNS to *.h removes
+# them (verified on doxygen 1.18).
+FILE_PATTERNS        = *.h
 RECURSIVE            = YES
 
 OUTPUT_DIRECTORY     = @CMAKE_BINARY_DIR@/docs/@P33R0X_DOX_DIR@
