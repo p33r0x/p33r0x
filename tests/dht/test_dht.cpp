@@ -30,13 +30,16 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace p33r0x::crypto;
@@ -554,4 +557,84 @@ TEST(DhtNode, RpcGetReturnsLocalRecord)
 
     Record missing;
     EXPECT_FALSE(a->rpc_get(NodeId::from_data(bytes("nope")), missing));
+}
+
+// --- refresh() (active table maintenance) ---
+
+TEST(DhtNode, RefreshDiscoversNewNodes)
+{
+    TestNet  net;
+    DhtNode* a = net.add(id_with_byte(0, 0x01));
+    DhtNode* b = net.add(id_with_byte(0, 0x02));
+    DhtNode* c = net.add(id_with_byte(1, 0x04));
+    DhtNode* d = net.add(id_with_byte(1, 0x08));
+    connect(a, b);
+    connect(b, c);
+    connect(b, d);
+    // a knows only b; b knows a, c, d. a->refresh() queries b and learns c, d.
+    ASSERT_EQ(a->routing_table().size(), 1u);
+
+    const std::size_t added = a->refresh();
+
+    EXPECT_EQ(added, 2u); // a learned c and d (it skips itself)
+    EXPECT_EQ(a->routing_table().size(), 3u);
+    EXPECT_TRUE(a->routing_table().known(c->local_id()));
+    EXPECT_TRUE(a->routing_table().known(d->local_id()));
+}
+
+TEST(DhtNode, RefreshWithEmptyTableIsNoop)
+{
+    TestNet  net;
+    DhtNode* a = net.add(id_with_byte(0, 0x01));
+    // No neighbours: nothing to query, the table stays empty.
+    EXPECT_EQ(a->refresh(), 0u);
+    EXPECT_EQ(a->routing_table().size(), 0u);
+}
+
+// --- thread safety (serving + maintenance concurrently; TSAN catches races) ---
+
+TEST(DhtNode, ConcurrentServingAndRefreshIsRaceFree)
+{
+    TestNet  net;
+    DhtNode* a = net.add(id_with_byte(0, 0x01));
+    DhtNode* b = net.add(id_with_byte(0, 0x02));
+    DhtNode* c = net.add(id_with_byte(1, 0x04));
+    connect(a, b);
+    connect(b, c);
+
+    std::atomic<bool> stop{ false };
+    const NodeId      key = id_with_byte(2, 0x08);
+    const Record      rec = make_record(key, bytes("v"), 0x11, /*expires=*/1000000);
+
+    // Thread 1: serving — mutate/read a's state through the RPC handlers.
+    std::thread serving(
+            [&]
+            {
+                while (!stop.load())
+                {
+                    a->rpc_store(rec);
+                    Record out;
+                    static_cast<void>(a->rpc_get(key, out));
+                    static_cast<void>(a->rpc_find_nodes(key, 3));
+                }
+            });
+    // Thread 2: maintenance — refresh/lookup mutate a's table and query peers.
+    std::thread maintenance(
+            [&]
+            {
+                while (!stop.load())
+                {
+                    static_cast<void>(a->refresh());
+                    static_cast<void>(a->lookup(id_with_byte(3, 0x10)));
+                }
+            });
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    stop.store(true);
+    serving.join();
+    maintenance.join();
+
+    // Reaching here without a TSAN report or deadlock = race-free. The node is
+    // still consistent: the served record is present.
+    EXPECT_TRUE(a->has_local(key));
 }

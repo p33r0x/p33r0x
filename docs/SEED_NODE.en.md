@@ -8,7 +8,9 @@ at once (PLAN §5.2–5.3):
 - **rendezvous relay** (always on) — the registry connecting peers behind NAT
   (registration by fingerprint, address exchange);
 - **DHT node** (`dht.enabled`) — a stable anchor of the distributed hash table
-  with a public IP: answers `FIND_NODE`/`STORE`/`GET`, holds the routing table;
+  with a public IP: answers `FIND_NODE`/`STORE`/`GET` and actively maintains the
+  routing table (a background thread refreshes it periodically — discovering and
+  evicting nodes);
 - **addr-echo** (`addr_echo.enabled`) — a STUN-like UDP observed-address
   service (PLAN §5.2, step A).
 
@@ -86,6 +88,7 @@ dht:
   host: "0.0.0.0"
   port: 4203             # DHT-RPC (TCP)
   k: 20                  # routing-table bucket size
+  refresh_interval_ms: 60000   # background table-maintenance (refresh) interval
   bootstrap: []          # optional: other DHT contacts {node_id, host, port}
 
 addr_echo:
@@ -208,6 +211,7 @@ discovery:
 - The daemon runs as the unprivileged user `p33r0x` (ports > 1024, config
   read-only); the account is `600`, the password lives in
   `/etc/p33r0x/relayd.env` (root, `600`).
-- The DHT role in v1 is **serving-only**: the node answers queries from its own
-  table and store but does not actively dial peers (active overlay
-  participation comes later).
+- The DHT role actively maintains its routing table (background refresh) and
+  answers `FIND_NODE`/`STORE`/`GET`. Record-replication participation and
+  learning peers from incoming traffic are the next steps (the latter changes
+  the DHT-RPC wire format).

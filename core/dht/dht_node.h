@@ -24,7 +24,11 @@
  * хранит записи, за которые отвечает (входит в k ближайших к ключу среди
  * себя и известных узлов), реплицирует их ближайшим пирам и ищет записи
  * итеративным FIND_NODE + GET. Время — внедряемые часы (каждый узел сверяет
- * срок жизни по своим часам; в тестах подменяются). Потокобезопасности нет.
+ * срок жизни по своим часам; в тестах подменяются). Потокобезопасен: все
+ * публичные методы можно вызывать из нескольких потоков (например, поток
+ * обслуживания RPC и фоновый поток поддержки таблицы); мьютекс защищает
+ * таблицу и хранилище, а сетевой I/O выполняется вне блокировки, поэтому
+ * медленный пир не задерживает диспетч RPC.
  * \else
  * \file
  * \brief A DHT node (Kademlia): routing table, local store, store/lookup with
@@ -34,8 +38,11 @@
  * the records it is responsible for (among the k closest to the key, counting
  * itself and the known nodes), replicates them to the closest peers, and finds
  * records with an iterative FIND_NODE + GET. Time is an injected clock (each
- * node checks expiry against its own clock; tests substitute it). Not
- * thread-safe.
+ * node checks expiry against its own clock; tests substitute it). Thread-safe:
+ * every public method may be called concurrently from several threads (e.g. an
+ * RPC-serving thread and a background table-maintenance thread); a mutex guards
+ * the table and the store, and network I/O runs outside the lock, so a slow
+ * peer does not stall RPC dispatch.
  * \endif
  */
 #ifndef P33R0X_CORE_DHT_DHT_NODE_H
@@ -51,6 +58,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <vector>
@@ -172,9 +180,13 @@ public:
 
     /**
      * \if RUSSIAN
-     * \brief Таблица маршрутизации узла (только чтение).
+     * \brief Таблица маршрутизации узла (только чтение). Возвращает внутреннюю
+     *        ссылку: не безопасна при одновременной мутации узла (инспекция
+     *        однопотоком); операционные методы потокобезопасны.
      * \else
-     * \brief The node's routing table (read-only).
+     * \brief The node's routing table (read-only). Returns an internal reference:
+     *        not safe under concurrent mutation (single-threaded inspection); the
+     *        operational methods are thread-safe.
      * \endif
      */
     const RoutingTable& routing_table() const;
@@ -241,10 +253,14 @@ public:
     /**
      * \if RUSSIAN
      * \brief Указатель на локальную запись по ключу или nullptr (без проверки
-     *        срока жизни — срок проверяет вызывающий при необходимости).
+     *        срока жизни — срок проверяет вызывающий при необходимости). Указатель
+     *        во внутреннее хранилище: не безопасен при одновременной мутации
+     *        (инспекция однопотоком); для потокобезопасного чтения — lookup().
      * \else
-     * \brief Pointer to the local record by key, or nullptr (no expiry check —
-     *        the caller checks expiry if needed).
+     * \brief Pointer to the local record by key or nullptr (no expiry check —
+     *        the caller checks expiry if needed). Points into the internal store:
+     *        not safe under concurrent mutation (single-threaded inspection); for
+     *        a thread-safe read use lookup().
      * \endif
      */
     const Record* find_local(const NodeId& key) const;
@@ -290,6 +306,25 @@ public:
      * \endif
      */
     bool rpc_get(const NodeId& key, Record& out) const;
+
+    /**
+     * \if RUSSIAN
+     * \brief Активное обслуживание таблицы маршрутизации: случайная цель и
+     *        итеративный опрос известных узлов, ближайших к ней; обнаруженные
+     *        добавляются в таблицу (переполненный бакет вытесняет давно не
+     *        видевшийся узел). Сетевой I/O — вне блокировки (медленный пир не
+     *        задерживает диспетч RPC). Потокобезопасно. Возвращает число новых
+     *        узлов.
+     * \else
+     * \brief Actively maintain the routing table: a random target and iterative
+     *        queries to the known nodes closest to it; discovered nodes are added
+     *        to the table (a full bucket evicts the least recently seen node).
+     *        Network I/O runs outside the lock (a slow peer does not stall RPC
+     *        dispatch). Thread-safe. Returns the number of newly discovered
+     *        nodes.
+     * \endif
+     */
+    std::size_t refresh();
 
 private:
     /**
@@ -378,6 +413,16 @@ private:
      * \endif
      */
     Endpoint local_endpoint_;
+    /**
+     * \if RUSSIAN
+     * \brief Мьютекс: защищает table_ и local_store_. Сетевой I/O выполняется
+     *        вне его блокировки (см. store/lookup/discover_peers/refresh).
+     * \else
+     * \brief The mutex: guards table_ and local_store_. Network I/O runs outside
+     *        the lock (see store/lookup/discover_peers/refresh).
+     * \endif
+     */
+    mutable std::mutex mutex_;
 };
 
 } // namespace p33r0x::dht

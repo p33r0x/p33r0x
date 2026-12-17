@@ -16,8 +16,11 @@
 
 #include "dht/dht_node.h"
 
+#include "crypto/gost.h"
+
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <utility>
 
 namespace p33r0x::dht
@@ -59,11 +62,15 @@ DhtNode::DhtNode(NodeId local, Transport& transport, std::size_t k, Clock clock,
 }
 
 bool DhtNode::add_neighbor(const NodeId& id, const Endpoint& endpoint)
-{ return table_.add_node(id, endpoint); }
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return table_.add_node(id, endpoint);
+}
 
 std::size_t DhtNode::join(const std::vector<NodeContact>& contacts)
 {
-    std::size_t added = 0;
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::size_t                       added = 0;
     for (const NodeContact& c : contacts)
     {
         if (table_.add_node(c.id, c.endpoint))
@@ -86,12 +93,17 @@ std::size_t DhtNode::store(const Record& record)
     if (record.expired(clock_()))
         return 0;
 
-    // Replication targets: the k closest among the union of {local} and known contacts. The
-    // local node is a candidate too, so it keeps a copy when it is responsible.
+    // Replication targets: the k closest among the union of {local} and known
+    // contacts. The local node is a candidate too, so it keeps a copy when it is
+    // responsible. The candidate list is snapshotted under the lock; the STORE
+    // round-trips then run outside it (a slow peer must not stall RPC dispatch).
     std::vector<NodeContact> candidates;
-    candidates.push_back(NodeContact{ local_, local_endpoint_ });
-    for (const NodeContact& c : table_.all_contacts())
-        candidates.push_back(c);
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        candidates.push_back(NodeContact{ local_, local_endpoint_ });
+        for (const NodeContact& c : table_.all_contacts())
+            candidates.push_back(c);
+    }
     sort_contacts_by_distance(candidates, record.key);
 
     const std::size_t targets  = std::min(k_, candidates.size());
@@ -100,6 +112,7 @@ std::size_t DhtNode::store(const Record& record)
     {
         if (candidates[i].id == local_)
         {
+            const std::lock_guard<std::mutex> lock(mutex_);
             local_store_[record.key] = record;
         }
         else if (transport_.store(candidates[i], record))
@@ -114,18 +127,49 @@ std::optional<Record> DhtNode::lookup(const NodeId& key)
 {
     const uint64_t now = clock_();
 
-    const Record* local = find_local(key);
-    if (local != nullptr && !local->expired(now))
-        return *local;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto                        it = local_store_.find(key);
+        if (it != local_store_.end() && !it->second.expired(now))
+            return it->second; // a copy, taken under the lock
+    }
 
-    // Known contacts (id -> address), seeded from the routing table.
+    // Known contacts (id -> address), seeded from the routing table (snapshot).
     std::map<NodeId, Endpoint> known;
-    for (const NodeContact& c : table_.all_contacts())
-        known[c.id] = c.endpoint;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (const NodeContact& c : table_.all_contacts())
+            known[c.id] = c.endpoint;
+    }
     std::set<NodeId> contacted;
 
     discover_peers(key, known, contacted);
     return fetch_from_closest(key, known, now);
+}
+
+std::size_t DhtNode::refresh()
+{
+    // A random target spreads the refresh across the identifier space.
+    const std::vector<uint8_t> rb     = crypto::random_bytes(NodeId::kSize);
+    const NodeId               target = NodeId::from_bytes(rb);
+
+    std::map<NodeId, Endpoint> known;
+    std::size_t                size_before = 0;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        size_before = table_.size();
+        for (const NodeContact& c : table_.all_contacts())
+            known[c.id] = c.endpoint;
+    }
+    if (known.empty())
+        return 0; // nothing to query
+
+    std::set<NodeId> contacted;
+    discover_peers(target, known, contacted);
+
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const std::size_t                 size_after = table_.size();
+    return size_after > size_before ? size_after - size_before : 0;
 }
 
 void DhtNode::discover_peers(const NodeId& key, std::map<NodeId, Endpoint>& known, std::set<NodeId>& contacted)
@@ -151,13 +195,21 @@ void DhtNode::discover_peers(const NodeId& key, std::map<NodeId, Endpoint>& know
                 break;
             contacted.insert(c.id);
             ++queried;
-            for (const NodeContact& found : transport_.find_nodes(c, key, k_))
+            // The FIND_NODE round-trip runs outside the lock; the discovered
+            // nodes are added to the table under it. `known`/`contacted` are
+            // local to this call, so they need no lock.
+            const std::vector<NodeContact> found = transport_.find_nodes(c, key, k_);
             {
-                table_.add_node(found.id, found.endpoint);
-                if (!known.contains(found.id))
+                const std::lock_guard<std::mutex> lock(mutex_);
+                for (const NodeContact& f : found)
+                    table_.add_node(f.id, f.endpoint);
+            }
+            for (const NodeContact& f : found)
+            {
+                if (!known.contains(f.id))
                 {
-                    known[found.id] = found.endpoint;
-                    progress        = true;
+                    known[f.id] = f.endpoint;
+                    progress    = true;
                 }
             }
         }
@@ -190,31 +242,45 @@ std::optional<Record> DhtNode::fetch_from_closest(const NodeId&                 
 }
 
 bool DhtNode::has_local(const NodeId& key) const
-{ return local_store_.contains(key); }
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return local_store_.contains(key);
+}
 
 const Record* DhtNode::find_local(const NodeId& key) const
 {
+    // Inspection accessor: returns a pointer into local_store_ without a lock
+    // (a lock could not outlive the returned pointer). Single-threaded use only;
+    // for a thread-safe read use lookup().
     const auto it = local_store_.find(key);
     return it == local_store_.end() ? nullptr : &it->second;
 }
 
 std::size_t DhtNode::local_record_count() const
-{ return local_store_.size(); }
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return local_store_.size();
+}
 
 std::vector<NodeContact> DhtNode::rpc_find_nodes(const NodeId& target, std::size_t k) const
-{ return table_.closest_contacts(target, k); }
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return table_.closest_contacts(target, k);
+}
 
 bool DhtNode::rpc_store(const Record& record)
 {
     if (record.expired(clock_()))
         return false;
+    const std::lock_guard<std::mutex> lock(mutex_);
     local_store_[record.key] = record;
     return true;
 }
 
 bool DhtNode::rpc_get(const NodeId& key, Record& out) const
 {
-    const auto it = local_store_.find(key);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto                        it = local_store_.find(key);
     if (it == local_store_.end())
         return false;
     if (it->second.expired(clock_()))

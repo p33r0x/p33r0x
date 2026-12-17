@@ -27,14 +27,16 @@ identity:
   # password_env: P33R0X_IDENTITY_PASSWORD    # environment variable with the password
   # password_file: /etc/p33r0x/identity.pass  # or a file (first line) with the password
 
-# DHT node role. Serving-only in v1: it answers FIND_NODE/STORE/GET from a
-# routing table seeded from `bootstrap` and does not actively dial peers.
-# The node_id printed at startup is the hex64 for the DNS-seed manifest.
+# DHT node role. It answers FIND_NODE/STORE/GET from a routing table seeded
+# from `bootstrap`, and a background thread refreshes that table periodically
+# (discovering/evicting nodes) so the seed stays a live anchor. The node_id
+# printed at startup is the hex64 for the DNS-seed manifest.
 dht:
   enabled: false         # set true to run the DHT role (needs identity.path)
   host: "0.0.0.0"        # DHT-RPC listen address
   port: 4203             # DHT-RPC port (TCP; 0 = ephemeral)
   k: 20                  # routing-table bucket size
+  refresh_interval_ms: 60000   # background table-maintenance (refresh) interval
   bootstrap: []          # optional static contacts: [{node_id, host, port}, ...]
 
 # addr-echo role: a STUN-like UDP observed-address service (PLAN §5.2 step A).

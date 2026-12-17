@@ -22,11 +22,11 @@
 //     exchange observed addresses on request (PLAN §5.2 step B). The relay does
 //     not authenticate peers and does not forward packets (phase 3, onion §5.4);
 //     an answer's address is only a hint for hole punching.
-//   - DHT node (`dht.enabled`): serves a DhtNode over TCP (FIND_NODE/STORE/GET),
-//     holding a routing table seeded from `dht.bootstrap`. Serving-only in v1:
-//     the node answers queries but does not actively dial peers (a null
-//     transport). Its identity (node_id) is derived from the account key at
-//     `identity.path` — the same hex64 that goes into the DNS-seed manifest.
+//   - DHT node (`dht.enabled`): serves a DhtNode over TCP (FIND_NODE/STORE/GET)
+//     and actively maintains its routing table — a background thread refreshes it
+//     periodically (discovering/evicting nodes), seeded from `dht.bootstrap`. Its
+//     identity (node_id) is derived from the account key at `identity.path` — the
+//     same hex64 that goes into the DNS-seed manifest.
 //   - addr-echo (`addr_echo.enabled`): a STUN-like UDP observed-address service
 //     (PLAN §5.2 step A).
 //
@@ -103,6 +103,8 @@ constexpr uint32_t kDefaultIoTimeoutMs = 5000;
 // Default ports of the optional seed-node roles: DHT RPC (TCP) and addr-echo (UDP).
 constexpr uint16_t kDefaultDhtPort      = 4203;
 constexpr uint16_t kDefaultAddrEchoPort = 4204;
+// Default interval of the DHT routing-table maintenance (background refresh), ms.
+constexpr uint32_t kDefaultDhtRefreshMs = 60000;
 
 // Default identity location (the acct-user/p33r0x home) and the environment
 // variable the systemd unit fills with the identity password.
@@ -145,9 +147,11 @@ struct IdentityConfig
 
 /**
  * \if RUSSIAN
- * \brief Настройки роли DHT-узла (обслуживание FIND_NODE/STORE/GET).
+ * \brief Настройки роли DHT-узла (обслуживание FIND_NODE/STORE/GET и фоновая
+ *        поддержка таблицы маршрутизации).
  * \else
- * \brief The DHT node role settings (serving FIND_NODE/STORE/GET).
+ * \brief The DHT node role settings (serving FIND_NODE/STORE/GET and background
+ *        routing-table maintenance).
  * \endif
  */
 struct DhtConfig
@@ -172,6 +176,10 @@ struct DhtConfig
      * \if RUSSIAN \brief Статичные bootstrap-контакты в таблицу маршрутизации. \else \brief Static bootstrap contacts for the routing table. \endif
      */
     std::vector<dht::NodeContact> bootstrap;
+    /**
+     * \if RUSSIAN \brief Интервал фонового обслуживания таблицы (refresh), мс. \else \brief The background table-maintenance (refresh) interval, ms. \endif
+     */
+    uint32_t refresh_interval_ms = kDefaultDhtRefreshMs;
 };
 
 /**
@@ -400,6 +408,16 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
     }
     if (dht_node["bootstrap"])
         cfg.dht.bootstrap = parse_contacts(dht_node["bootstrap"], path);
+    if (dht_node["refresh_interval_ms"])
+    {
+        const uint64_t refresh = require_range(
+                yaml_as<uint64_t>(dht_node["refresh_interval_ms"], "dht.refresh_interval_ms", path),
+                1000,
+                86400000,
+                "dht.refresh_interval_ms",
+                path);
+        cfg.dht.refresh_interval_ms = static_cast<uint32_t>(refresh);
+    }
 
     const YAML::Node echo = root["addr_echo"];
     if (echo["enabled"])
@@ -476,41 +494,50 @@ crypto::KeyPair load_identity(const IdentityConfig& icfg)
 
 /**
  * \if RUSSIAN
- * \brief Транспорт-заглушка для обслуживающего DHT-узла: seed в v1 только
- *        отвечает на запросы (rpc_* работают с локальными таблицей/хранилищем)
- *        и активно ни к кому не стучится.
+ * \brief Фоновое обслуживание DHT-таблицы: периодически вызывает node.refresh()
+ *        (обнаружение/вытеснение узлов таблицы маршрутизации), пока демон не
+ *        остановится. Спит мелкими шагами, чтобы остановка была отзывчивой.
+ *        DhtNode потокобезопасен: refresh идёт параллельно с обслуживанием RPC.
  * \else
- * \brief A null transport for the serving-only DHT node: the seed answers queries
- *        in v1 (rpc_* work on the local table/store) and does not actively dial
- *        peers.
+ * \brief Background DHT table maintenance: periodically calls node.refresh()
+ *        (discovering/evicting routing-table nodes) until the daemon stops. Sleeps
+ *        in small increments so shutdown stays prompt. DhtNode is thread-safe:
+ *        refresh runs concurrently with RPC serving.
  * \endif
  */
-class NullTransport final : public dht::Transport
+void dht_maintenance_loop(dht::DhtNode& node, uint32_t interval_ms)
 {
-public:
-    std::vector<dht::NodeContact> find_nodes(const dht::NodeContact& peer,
-                                             const dht::NodeId&      target,
-                                             std::size_t             k) override
+    constexpr uint32_t kPollMs = 200;
+    while (!g_stop.load())
     {
-        (void)peer;
-        (void)target;
-        (void)k;
-        return {};
+        for (uint32_t elapsed = 0; elapsed < interval_ms && !g_stop.load(); elapsed += kPollMs)
+            std::this_thread::sleep_for(std::chrono::milliseconds(kPollMs));
+        if (g_stop.load())
+            break;
+        node.refresh();
     }
-    bool store(const dht::NodeContact& peer, const dht::Record& record) override
+}
+
+// Start the DHT serving and maintenance threads. If the second creation throws,
+// stop and join the first (destroying a joinable thread would terminate).
+void start_dht_threads(net::DhtTcpServer* server,
+                       dht::DhtNode*      node,
+                       uint32_t           refresh_ms,
+                       std::thread&       serving,
+                       std::thread&       maintenance)
+{
+    serving = std::thread([server] { server->run(); });
+    try
     {
-        (void)peer;
-        (void)record;
-        return false;
+        maintenance = std::thread([node, refresh_ms] { dht_maintenance_loop(*node, refresh_ms); });
     }
-    bool get_record(const dht::NodeContact& peer, const dht::NodeId& key, dht::Record& out) override
+    catch (...)
     {
-        (void)peer;
-        (void)key;
-        (void)out;
-        return false;
+        server->stop();
+        serving.join();
+        throw;
     }
-};
+}
 
 // Print the usage text. The literal must sit inside gettext() so that
 // xgettext extracts it (a bare variable literal is not extracted).
@@ -589,28 +616,29 @@ int main(int argc, char** argv)
     {
         const RelaydConfig cfg = load_config(config_path, explicit_config);
 
-        // DHT node role FIRST (optional; serving-only in v1): a bad identity or a
-        // missing/wrong password must fail before any port is bound, so the daemon
-        // never half-starts. Destruction order matters: the transport outlives the
-        // node, the node outlives the server.
-        std::unique_ptr<NullTransport>     null_transport;
+        // DHT node role FIRST (optional): a bad identity or a missing/wrong password
+        // must fail before any port is bound, so the daemon never half-starts.
+        // Everything fallible is constructed here; the threads start only after all
+        // servers are up (below), so a bind failure cannot strand a running thread.
+        // Destruction order: the transport outlives the node, the node the server.
+        std::unique_ptr<net::TcpTransport> dht_transport;
         std::unique_ptr<dht::DhtNode>      dht_node;
         std::unique_ptr<net::DhtTcpServer> dht_server;
-        std::thread                        dht_thread;
+        std::thread                        dht_thread;       // serving RPCs
+        std::thread                        dht_maint_thread; // background refresh
         if (cfg.dht.enabled)
         {
             const crypto::KeyPair id      = load_identity(cfg.identity);
             const dht::NodeId     node_id = dht::node_id_from_public_key(id);
-            null_transport                = std::make_unique<NullTransport>();
+            dht_transport                 = std::make_unique<net::TcpTransport>();
             const dht::Endpoint endpoint{ cfg.dht.host, cfg.dht.port };
-            dht_node = std::make_unique<dht::DhtNode>(node_id, *null_transport, cfg.dht.k, nullptr, endpoint);
+            dht_node = std::make_unique<dht::DhtNode>(node_id, *dht_transport, cfg.dht.k, nullptr, endpoint);
             const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);
             net::TcpListener  listener = net::TcpListener::listen_on(cfg.dht.host, cfg.dht.port);
             dht_server = std::make_unique<net::DhtTcpServer>(*dht_node, std::move(listener), cfg.dht.host);
             std::cout << "p33r0x-relayd dht on " << (cfg.dht.host.empty() ? "0.0.0.0" : cfg.dht.host)
-                      << ":" << dht_server->port() << " node_id " << node_id.to_hex()
-                      << " contacts " << joined << "\n";
-            dht_thread = std::thread([s = dht_server.get()] { s->run(); });
+                      << ":" << dht_server->port() << " node_id " << node_id.to_hex() << " contacts "
+                      << joined << " refresh_ms " << cfg.dht.refresh_interval_ms << "\n";
         }
 
         // Rendezvous relay (always on).
@@ -632,17 +660,25 @@ int main(int argc, char** argv)
                       << addr_echo->port() << "\n";
         }
 
+        // All fallible construction is done; start the DHT threads.
+        if (dht_server)
+            start_dht_threads(
+                    dht_server.get(), dht_node.get(), cfg.dht.refresh_interval_ms, dht_thread, dht_maint_thread);
+
         static_cast<void>(std::signal(SIGINT, handle_signal));
         static_cast<void>(std::signal(SIGTERM, handle_signal));
         while (!g_stop.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(kShutdownPollMs));
 
-        // Graceful shutdown: stop the DHT server and join its thread (run() joins
-        // the connection threads before returning), stop addr-echo, stop the relay.
+        // Graceful shutdown: stop the DHT serving thread and the background
+        // maintenance thread (both observe g_stop; an in-flight refresh finishes,
+        // bounded by the transport timeout), stop addr-echo, stop the relay.
         if (dht_server)
             dht_server->stop();
         if (dht_thread.joinable())
             dht_thread.join();
+        if (dht_maint_thread.joinable())
+            dht_maint_thread.join();
         addr_echo.reset();
         server.stop();
         std::cout << "stopped\n";
