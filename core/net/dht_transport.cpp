@@ -16,7 +16,13 @@
 
 #include "net/dht_transport.h"
 
+#include <poll.h>
+
+#include <cerrno>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <utility>
 
 namespace p33r0x::net
@@ -25,9 +31,15 @@ namespace p33r0x::net
 namespace
 {
 
-// I/O timeout for a server connection, ms: a stalled client must not wedge the
-// single-threaded accept loop forever.
+// I/O timeout for a server connection, ms: a stalled client must not hold its
+// handling thread forever (each connection has its own thread since audit M3,
+// so a stall no longer blocks the accept loop).
 constexpr int kServerIoTimeoutMs = 30000;
+
+// Poll window, ms: a connection thread waits for its request in bounded polls
+// so a stopped server ends the thread promptly instead of waiting out the
+// 30 s receive timeout.
+constexpr int kPollWindowMs = 200;
 
 // --- little-endian / field codec (local to this module) ---
 
@@ -201,7 +213,11 @@ uint16_t DhtTcpServer::port() const
 
 void DhtTcpServer::run()
 {
-    running_.store(true);
+    // The flag is set at construction: a stop() that races an early run() must
+    // not be overwritten here (the probe connection would then be accepted as
+    // a regular one and the loop would block forever).
+    if (!running_.load())
+        return;
     for (;;)
     {
         std::optional<TcpConnection> conn;
@@ -215,11 +231,35 @@ void DhtTcpServer::run()
         }
         if (!running_.load())
             break; // a shutdown probe connection; leave the loop
-        // A single bad connection must not stop the server; its errors are
-        // contained in try_handle_connection and the loop keeps accepting.
-        static_cast<void>(try_handle_connection(*conn));
+        prune_finished_threads();
+        if (live_connections_.load() >= kMaxConnections)
+            continue; // the cap: accept and drop (the conn closes on destroy)
+        const std::size_t id = next_conn_id_.fetch_add(1);
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            // The lambda is mutable: the move-captured conn must be movable
+            // into handle_connection (a const capture would pick the deleted
+            // copy constructor).
+            conn_threads_.emplace(id,
+                                  std::thread([this, c = std::move(*conn), id]() mutable
+                                              { handle_connection(std::move(c), id); }));
+        }
     }
     running_.store(false);
+    // Join the connection threads: each ends when its connection dies or the
+    // server stops (the poll-gated wait notices running_ == false).
+    std::map<std::size_t, std::thread> threads;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        threads.swap(conn_threads_);
+        finished_conns_.clear();
+    }
+    for (auto& entry : threads)
+    {
+        std::thread& t = entry.second;
+        if (t.joinable())
+            t.join();
+    }
 }
 
 void DhtTcpServer::stop()
@@ -230,14 +270,93 @@ void DhtTcpServer::stop()
     static_cast<void>(wake_accept());
 }
 
-void DhtTcpServer::handle_connection(TcpConnection& conn) const
+void DhtTcpServer::prune_finished_threads()
+{
+    std::vector<std::size_t> finished;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        finished.swap(finished_conns_);
+    }
+    for (const std::size_t id : finished)
+    {
+        std::thread t;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            const auto                        it = conn_threads_.find(id);
+            if (it == conn_threads_.end())
+                continue;
+            t = std::move(it->second);
+            conn_threads_.erase(it);
+        }
+        if (t.joinable())
+            t.join();
+    }
+}
+
+void DhtTcpServer::handle_connection(TcpConnection conn, std::size_t conn_id)
+{
+    live_connections_.fetch_add(1);
+    try
+    {
+        serve_one_request(conn);
+    }
+    catch (const NetError&)
+    {
+        // Contained: timeout / EOF / a stalled peer / a socket error. Close
+        // now; the cleanup below is idempotent.
+        conn.close();
+    }
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        finished_conns_.push_back(conn_id);
+    }
+    live_connections_.fetch_sub(1);
+    conn.close();
+}
+
+void DhtTcpServer::serve_one_request(TcpConnection& conn)
 {
     conn.set_timeouts(kServerIoTimeoutMs, kServerIoTimeoutMs);
+    // Wait for the request with bounded polls so a stopped server ends this
+    // thread promptly instead of waiting out the receive timeout.
+    bool readable = false;
+    while (running_.load())
+    {
+        pollfd pfd{};
+        pfd.fd       = conn.fd();
+        pfd.events   = POLLIN;
+        const int pr = ::poll(&pfd, 1, kPollWindowMs);
+        if (pr < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            break; // a poll error: the connection is gone
+        }
+        if (pr > 0)
+        {
+            readable = true;
+            break;
+        }
+    }
+    if (!readable)
+        return; // stopped or the connection is gone; drop it without a response
     const std::vector<uint8_t> req = conn.recv_frame();
-    if (req.empty())
-        return;
+    std::vector<uint8_t>       resp;
+    {
+        // DhtNode is not thread-safe: serialize the RPC dispatch. The frame
+        // read above and the response write below stay OUTSIDE the lock, so
+        // a slow peer cannot hold up the other connections (audit M3).
+        const std::lock_guard<std::mutex> lock(node_mutex_);
+        if (!dispatch_request(req, resp))
+            return; // malformed / unknown: no response, the peer sees a close
+    }
+    conn.send_frame(resp);
+}
 
-    std::vector<uint8_t> resp;
+bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector<uint8_t>& resp) const
+{
+    if (req.empty())
+        return false;
     switch (static_cast<DhtRpcType>(req[0]))
     {
         case DhtRpcType::FindNodeReq:
@@ -246,31 +365,31 @@ void DhtTcpServer::handle_connection(TcpConnection& conn) const
             dht::NodeId target;
             uint16_t    k = 0;
             if (!read_node_id(req, off, target) || !read_u16_le(req, off, k))
-                return;
+                return false;
             const std::vector<dht::NodeContact> contacts = node_.rpc_find_nodes(target, k);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeResp));
             push_u16_le(resp, static_cast<uint16_t>(contacts.size()));
             for (const dht::NodeContact& c : contacts)
                 push_contact(resp, c);
+            return true;
         }
-        break;
         case DhtRpcType::StoreReq:
         {
             dht::Record                    rec;
             const std::span<const uint8_t> body(req.begin() + 1, req.end());
             if (!dht::Record::from_wire(body, rec))
-                return;
+                return false;
             const bool accepted = node_.rpc_store(rec);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::StoreResp));
             resp.push_back(accepted ? 1 : 0);
+            return true;
         }
-        break;
         case DhtRpcType::GetReq:
         {
             std::size_t off = 1;
             dht::NodeId key;
             if (!read_node_id(req, off, key))
-                return;
+                return false;
             dht::Record rec;
             const bool  found = node_.rpc_get(key, rec);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::GetResp));
@@ -280,23 +399,9 @@ void DhtTcpServer::handle_connection(TcpConnection& conn) const
                 const std::vector<uint8_t> rw = rec.to_wire();
                 resp.insert(resp.end(), rw.begin(), rw.end());
             }
+            return true;
         }
-        break;
-        default: return; // unknown message type; no response (the client sees a close)
-    }
-    conn.send_frame(resp);
-}
-
-bool DhtTcpServer::try_handle_connection(TcpConnection& conn) const
-{
-    try
-    {
-        handle_connection(conn);
-        return true;
-    }
-    catch (const NetError&)
-    {
-        return false; // contained: timeout / EOF / malformed request
+        default: return false; // unknown message type; no response (the client sees a close)
     }
 }
 

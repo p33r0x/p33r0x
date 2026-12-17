@@ -49,7 +49,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace p33r0x::net
@@ -199,23 +202,42 @@ private:
  * \brief Сервер DHT-транспорта: обслуживает один DhtNode поверх TCP.
  *
  * Запускается в собственном потоке (run() — блокирующий цикл приёма). На
- * каждое соединение: принять -> прочитать один RPC -> диспетчеризовать в
- * DhtNode -> записать ответ. Останавливается через stop() (атомарный флаг + пробное соединение,
- * разблокирующее accept). DhtNode не потокобезопасен, но трогает его только
- * поток сервера.
+ * каждое соединение заводится отдельный поток (не более kMaxConnections
+ * одновременно; сверх капа соединение принимается и сразу закрывается):
+ * принять -> прочитать один RPC -> диспетчеризовать в DhtNode -> записать
+ * ответ. Диспетчеризация rpc_* сериализуется node_mutex_ (DhtNode не
+ * потокобезопасен), а чтение кадра и запись ответа — вне блокировки, поэтому
+ * молчащий пир не задерживает остальные соединения (аудит M3). Останавливается
+ * через stop() (атомарный флаг + пробное соединение, разблокирующее accept);
+ * run() перед возвратом дожидаётся всех потоков соединений.
  * \else
  * \brief A DHT transport server: serves one DhtNode over TCP.
  *
- * Runs in its own thread (run() is a blocking accept loop). For each connection:
- * accept -> read one RPC -> dispatch to the DhtNode -> write the response.
- * Stopped via stop() (an atomic flag + a probe connection that unblocks
- * accept). The DhtNode is not thread-safe, but only the server thread touches
- * it.
+ * Runs in its own thread (run() is a blocking accept loop). Each connection
+ * gets its own thread (at most kMaxConnections at once; beyond the cap a
+ * connection is accepted and immediately closed): accept -> read one RPC ->
+ * dispatch to the DhtNode -> write the response. The rpc_* dispatch is
+ * serialized by node_mutex_ (the DhtNode is not thread-safe), while the frame
+ * read and the response write stay outside the lock, so a silent peer cannot
+ * hold up the other connections (audit M3). Stopped via stop() (an atomic
+ * flag + a probe connection that unblocks accept); run() joins all
+ * connection threads before returning.
  * \endif
  */
 class DhtTcpServer
 {
 public:
+    /**
+     * \if RUSSIAN
+     * \brief Максимум одновременно обслуживаемых соединений; сверх капа
+     *        входящее соединение принимается и сразу закрывается.
+     * \else
+     * \brief The maximum number of connections served at once; beyond the
+     *        cap an incoming connection is accepted and immediately closed.
+     * \endif
+     */
+    static constexpr std::size_t kMaxConnections = 64;
+
     /**
      * \if RUSSIAN
      * \brief Построить сервер: обслуживаемый узел, слушающий сокет и хост
@@ -266,27 +288,53 @@ public:
 private:
     /**
      * \if RUSSIAN
-     * \brief Обработать одно соединение: прочитать RPC, диспетчеризовать,
-     *        записать ответ. Бросает NetError на ошибке связи.
+     * \brief Тело потока соединения: обслужить один запрос, затем зарегистрировать
+     *        завершение и закрыть соединение. Ошибки связи удерживаются внутри
+     *        (поток не должен бросать исключение).
      * \else
-     * \brief Handle one connection: read the RPC, dispatch, write the response.
-     *        Throws NetError on a connection error.
+     * \brief The connection thread body: serve one request, then register the
+     *        completion and close the connection. Connection errors are
+     *        contained (a thread must not throw).
      * \endif
      */
-    void handle_connection(TcpConnection& conn) const;
+    void handle_connection(TcpConnection conn, std::size_t conn_id);
 
     /**
      * \if RUSSIAN
-     * \brief Обработать соединение, удержав ошибки внутри: одна плохая связь
-     *        (таймаут / EOF / повреждённый запрос) не должна ронять сервер.
-     *        Возвращает false, если связь оборвалась (ответ не отправлен).
+     * \brief Обработать один запрос соединения: дождаться кадр (гейт poll()),
+     *        диспетчеризовать под node_mutex_, записать ответ. Бросает NetError
+     *        на ошибке связи; при повреждённом/неизвестном запросе просто
+     *        возвращает управление (ответа нет).
      * \else
-     * \brief Handle a connection, containing its errors: one bad connection
-     *        (timeout / EOF / malformed request) must not bring the server down.
-     *        Returns false if the connection failed (no response was sent).
+     * \brief Serve one request of the connection: wait for the frame (poll-
+     *        gated), dispatch under node_mutex_, write the response. Throws
+     *        NetError on a connection error; on a malformed/unknown request it
+     *        simply returns (no response).
      * \endif
      */
-    bool try_handle_connection(TcpConnection& conn) const;
+    void serve_one_request(TcpConnection& conn);
+
+    /**
+     * \if RUSSIAN
+     * \brief Разобрать запрос и выполнить RPC: заполнить ответ. Возвращает
+     *        false, если ответ не нужен (пустой/неизвестный/повреждённый
+     *        запрос). Вызывается под node_mutex_ (без ввода-вывода).
+     * \else
+     * \brief Parse the request and perform the RPC: fill the response.
+     *        Returns false when no answer is due (empty/unknown/malformed
+     *        request). Called under node_mutex_ (no I/O).
+     * \endif
+     */
+    bool dispatch_request(const std::vector<uint8_t>& req, std::vector<uint8_t>& resp) const;
+
+    /**
+     * \if RUSSIAN
+     * \brief Подрезать завершившиеся потоки соединений (join + erase).
+     * \else
+     * \brief Prune the finished connection threads (join + erase).
+     * \endif
+     */
+    void prune_finished_threads();
 
     /**
      * \if RUSSIAN
@@ -327,12 +375,69 @@ private:
     std::string host_;
     /**
      * \if RUSSIAN
-     * \brief Флаг «сервер работает» (атомарный; stop() его сбрасывает).
+     * \brief Флаг «сервер работает» (атомарный). Установлен при построении;
+     *        сбрасывается stop() и при выходе run() из цикла. run(), вызванный
+     *        после stop(), сразу возвращается (иначе гонка: stop() до старта
+     *        потока терялся бы, а пробное соединение принималось как обычное).
      * \else
-     * \brief The "server is running" flag (atomic; stop() resets it).
+     * \brief The "server is running" flag (atomic). Set at construction;
+     *        reset by stop() and when run() leaves the loop. run() called
+     *        after stop() returns immediately (otherwise a stop() before the
+     *        run thread starts would be lost and the probe connection would
+     *        be accepted as a regular one).
      * \endif
      */
-    std::atomic<bool> running_{ false };
+    std::atomic<bool> running_{ true };
+    /**
+     * \if RUSSIAN
+     * \brief Число соединений, сейчас обслуживаемых потоками.
+     * \else
+     * \brief The number of connections currently served by threads.
+     * \endif
+     */
+    std::atomic<std::size_t> live_connections_{ 0 };
+    /**
+     * \if RUSSIAN
+     * \brief Следующий идентификатор соединения.
+     * \else
+     * \brief The next connection id.
+     * \endif
+     */
+    std::atomic<std::size_t> next_conn_id_{ 0 };
+    /**
+     * \if RUSSIAN
+     * \brief Мьютекс потоков соединений и списка завершившихся.
+     * \else
+     * \brief The mutex of the connection threads and the finished list.
+     * \endif
+     */
+    std::mutex mutex_;
+    /**
+     * \if RUSSIAN
+     * \brief Сериализация rpc_*-диспетчеризации (DhtNode не потокобезопасен).
+     * \else
+     * \brief Serializes the rpc_* dispatch (the DhtNode is not thread-safe).
+     * \endif
+     */
+    std::mutex node_mutex_;
+    /**
+     * \if RUSSIAN
+     * \brief Потоки обработки соединений по идентификатору (под mutex_).
+     * \else
+     * \brief The connection handling threads by id (under mutex_).
+     * \endif
+     */
+    std::map<std::size_t, std::thread> conn_threads_;
+    /**
+     * \if RUSSIAN
+     * \brief Идентификаторы завершившихся соединений (под mutex_; подрезаются
+     *        в цикле приёма).
+     * \else
+     * \brief The ids of the finished connections (under mutex_; pruned in the
+     *        accept loop).
+     * \endif
+     */
+    std::vector<std::size_t> finished_conns_;
 };
 
 } // namespace p33r0x::net

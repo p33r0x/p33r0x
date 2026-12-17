@@ -18,10 +18,11 @@
 // a DhtNode on loopback, driven by a client TcpTransport. Exercises STORE /
 // FIND_NODE / GET RPCs and contact (address) serialization end to end.
 //
-// Concurrency note: the server node is touched only by the server thread. The
-// test thread seeds it BEFORE the server thread starts (thread creation is a
-// happens-before edge) and afterwards verifies through RPCs, never by reading
-// the node's state directly — so there is no data race (TSAN-clean).
+// Concurrency note: the server node is touched only by the server's connection
+// threads, serialized by the server's node mutex (audit M3). The test thread
+// seeds it BEFORE the server thread starts (thread creation is a happens-before
+// edge) and afterwards verifies through RPCs, never by reading the node's state
+// directly — so there is no data race (TSAN-clean).
 // Run: ./test_dht_transport
 #include "dht/dht_node.h"
 #include "dht/endpoint.h"
@@ -36,6 +37,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -217,4 +219,63 @@ TEST(DhtTcpTransport, UnreachablePeerIsTolerated)
     EXPECT_FALSE(transport.store(dead, make_record(target, bytes("v"), 0)));
     dht::Record out;
     EXPECT_FALSE(transport.get_record(dead, target, out));
+}
+
+// Audit M3: silent connections must not block the server. Open several
+// connections that send nothing, then a legit RPC must still be answered
+// (before the fix the single-threaded server wedged in a 30 s recv on the
+// first silent connection and the RPC timed out).
+TEST(DhtTcpTransport, SilentConnectionsDoNotBlockRpc)
+{
+    const dht::NodeId key = dht::NodeId::from_data(bytes("rec-sl"));
+    const dht::Record r   = make_record(key, bytes("payload-under-slowloris"), 0);
+    const TcpTestEnv  env(dht::NodeId::from_data(bytes("server-sl")), {}, { r });
+
+    std::vector<std::unique_ptr<net::TcpConnection>> silent;
+    silent.reserve(8);
+    for (int i = 0; i < 8; i++)
+    {
+        silent.push_back(std::make_unique<net::TcpConnection>(
+                net::TcpConnection::connect_to("127.0.0.1", env.port())));
+    }
+
+    // The RPC must be answered while the silent connections hold their own
+    // server threads (they wait in the poll-gated recv, up to 30 s each).
+    net::TcpTransport      transport;
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    dht::Record            out;
+    ASSERT_TRUE(transport.get_record(server_contact, key, out));
+    EXPECT_EQ(out.value, r.value);
+}
+
+// Audit M3: a stopped server must end promptly even with silent connections
+// open: the connection threads notice the stop flag within the poll window.
+TEST(DhtTcpTransport, StopWithSilentConnectionsIsPrompt)
+{
+    const dht::NodeId server_id = dht::NodeId::from_data(bytes("server-stop"));
+    net::TcpListener  listener  = net::TcpListener::listen_on("127.0.0.1", 0);
+    const uint16_t    port      = listener.port();
+    NullTransport     null_transport;
+    dht::DhtNode node(server_id, null_transport, 3, nullptr, dht::Endpoint{ "127.0.0.1", port });
+    net::DhtTcpServer server(node, std::move(listener), "127.0.0.1");
+    std::thread       server_thread([&] { server.run(); });
+
+    std::vector<std::unique_ptr<net::TcpConnection>> silent;
+    silent.reserve(4);
+    for (int i = 0; i < 4; i++)
+    {
+        silent.push_back(std::make_unique<net::TcpConnection>(
+                net::TcpConnection::connect_to("127.0.0.1", port)));
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    server.stop();
+    server_thread.join();
+    const auto elapsed_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                    .count();
+    // The connection threads end within the poll window (~200 ms); before
+    // the fix the server wedged in a 30 s recv per silent connection.
+    EXPECT_LT(elapsed_ms, 3000);
+    silent.clear();
 }
