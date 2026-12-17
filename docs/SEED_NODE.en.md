@@ -74,10 +74,16 @@ candidates, trust comes from the fingerprint check in the handshake
 
 `node_id` is the 256-bit DHT node identifier (Streebog-256 of
 `"p33r0x/nodeid/v1" || x||y` of the account's public key; PLAN §5.2).
-The seed node's account is a password-protected encrypted container;
-when the file does not exist yet, it is created on the first run (the
-password is prompted interactively). Get the `node_id` from the seed
-node's account:
+**The account file is not needed on the VPS**: the relay never reads
+it (peers are matched by the fingerprints from REGISTER), and only
+the derived hex64 goes into the manifest. The account is the seed
+node operator's identity: generate it wherever convenient and keep
+the `.pem` safe (you will need it if you later run a full node on
+the same VPS — then `/var/lib/p33r0x/identity.pem`, owner
+`p33r0x:p33r0x`, mode `600`, started with `--identity`). When the
+file does not exist yet, the account is created on the first run
+(the password is prompted interactively). Get the `node_id` from the
+seed node's account:
 
 ```sh
 p33r0x-ctl nodeid --identity /path/to/p33r0x-identity.pem
