@@ -14,11 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://gnu.org>.
 
-// p33r0x-p2pctl — the p33r0x console client (phase 1 of PLAN.en.md).
+// p33r0x-ctl — the p33r0x console client (phase 1 of PLAN.en.md).
 //
 // Modes:
-//   p33r0x-p2pctl listen [--port N] [--bind HOST] [identity options]
-//   p33r0x-p2pctl connect [identity options] HOST PORT
+//   p33r0x-ctl listen [--port N] [--bind HOST] [identity options]
+//   p33r0x-ctl connect [identity options] HOST PORT
 //
 // Identity: an encrypted keystore container (password via --password or an
 // interactive prompt) or a plaintext PEM (--plaintext, dev only). Created on
@@ -30,6 +30,7 @@
 // docs/I18N.en.md); msgids are English, translations in po/<lang>.po.
 
 #include "crypto/gost.h"
+#include "dht/node_id.h"
 #include "i18n.h"
 #include "identity/contacts.h"
 #include "identity/keystore.h"
@@ -59,6 +60,7 @@
 #include <vector>
 
 namespace crypto   = p33r0x::crypto;
+namespace dht      = p33r0x::dht;
 namespace identity = p33r0x::identity;
 namespace i18n     = p33r0x::i18n;
 namespace net      = p33r0x::net;
@@ -375,6 +377,17 @@ void run_chat(net::TcpConnection& conn, protocol::Session& session)
     conn.close();
 }
 
+// nodeid mode: print the local DHT node id (hex) derived from the identity
+// key, for use in bootstrap configs and the DNS-seed manifest.
+int do_nodeid(Options& opt)
+{
+    const crypto::KeyPair id = load_or_create_identity(opt);
+    std::cout << i18n::format(gettext("local identity: {0}"), crypto::format_fingerprint(id.fingerprint()))
+              << "\n";
+    std::cout << i18n::format(gettext("node_id: {0}"), dht::node_id_from_public_key(id).to_hex()) << "\n";
+    return 0;
+}
+
 // listen mode: accept one connection, run the handshake, then chat.
 int do_listen(Options& opt)
 {
@@ -505,13 +518,18 @@ Options parse_args(const std::vector<std::string>& args)
     }
 
     if (pos.empty())
-        throw std::runtime_error(gettext("missing mode: expected 'listen' or 'connect'"));
+        throw std::runtime_error(gettext("missing mode: expected 'listen', 'connect' or 'nodeid'"));
 
     const std::string& mode = pos[0];
     if (mode == "listen")
     {
         if (pos.size() != 1)
             throw std::runtime_error(gettext("listen takes no positional arguments"));
+    }
+    else if (mode == "nodeid")
+    {
+        if (pos.size() != 1)
+            throw std::runtime_error(gettext("nodeid takes no positional arguments"));
     }
     else if (mode == "connect")
     {
@@ -534,10 +552,11 @@ void print_usage()
 {
     std::cout << gettext(
             "Usage:\n"
-            "  p33r0x-p2pctl listen [options]\n"
-            "  p33r0x-p2pctl connect [options] HOST PORT\n"
-            "  p33r0x-p2pctl --version\n"
-            "  p33r0x-p2pctl --help\n"
+            "  p33r0x-ctl listen [options]\n"
+            "  p33r0x-ctl connect [options] HOST PORT\n"
+            "  p33r0x-ctl nodeid [options]\n"
+            "  p33r0x-ctl --version\n"
+            "  p33r0x-ctl --help\n"
             "\n"
             "Options:\n"
             "  --identity FILE     identity file (default: ./p33r0x-identity.pem)\n"
@@ -578,7 +597,7 @@ int main(int argc, char** argv)
     {
         if (a == "--version" || a == "-V")
         {
-            std::cout << i18n::format(gettext("p33r0x-p2pctl {0}"), P33R0X_VERSION) << "\n";
+            std::cout << i18n::format(gettext("p33r0x-ctl {0}"), P33R0X_VERSION) << "\n";
             return 0;
         }
         if (a == "--help" || a == "-h")
@@ -598,6 +617,8 @@ int main(int argc, char** argv)
         Options opt = parse_args(rest);
         if (opt.mode == "listen")
             return do_listen(opt);
+        if (opt.mode == "nodeid")
+            return do_nodeid(opt);
         return do_connect(opt);
     }
     catch (const std::exception& e)

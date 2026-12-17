@@ -19,7 +19,7 @@ and hardening (`NoNewPrivileges`, `ProtectHome`, `PrivateTmp`,
 emerge net-p2p/p33r0x
 ```
 
-The package installs: `p33r0x-relayd`, `p33r0x-p2pctl`,
+The package installs: `p33r0x-relayd`, `p33r0x-ctl`,
 `p33r0x-seedgen`, the systemd unit, `/etc/p33r0x/relayd.yaml`, and pulls
 in `acct-user/p33r0x` + `acct-group/p33r0x` (RDEPEND).
 
@@ -72,12 +72,25 @@ hex-decoded). **There is no signature**: the bootstrap delivers only
 candidates, trust comes from the fingerprint check in the handshake
 (PLAN §3.4/§5.8).
 
+`node_id` is the 256-bit DHT node identifier (Streebog-256 of
+`"p33r0x/nodeid/v1" || x||y` of the account's public key; PLAN §5.2).
+The seed node's account is a password-protected encrypted container;
+when the file does not exist yet, it is created on the first run (the
+password is prompted interactively). Get the `node_id` from the seed
+node's account:
+
+```sh
+p33r0x-ctl nodeid --identity /path/to/p33r0x-identity.pem
+# local identity: <fingerprint>
+# node_id: <hex64>
+```
+
 Generation (`p33r0x-seedgen`):
 
 ```sh
 cat > /tmp/seed-peers.yaml << 'YAML'
 bootstrap:
-  - {node_id: "<hex64>", host: seed.p33r0x.io, port: 4202}
+  - {node_id: "<hex64 from nodeid>", host: seed.p33r0x.io, port: 4202}
 YAML
 p33r0x-seedgen --ttl 604800 /tmp/seed-peers.yaml
 ```

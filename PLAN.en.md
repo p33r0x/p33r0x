@@ -72,7 +72,7 @@ Components:
 | `daemon` | background process (network stack + DB); GUI and utilities connect to it | C++20 |
 | `qt-client` | Linux/Android/iOS GUI on Qt 6 | C++/QML |
 | `relayd` | relay daemon (headless) | C++20 (same core) |
-| `p33r0x-p2pctl` | CLI for debugging and automated tests | C++20 |
+| `p33r0x-ctl` | CLI for debugging and automated tests | C++20 |
 
 Key principle: **the whole protocol and crypto live in `core`, with no Qt dependencies.**
 The Qt client and relayd are thin shells. This gives portability (Android/iOS) and
@@ -487,7 +487,7 @@ out of band (QR, manual comparison, TOFU — §3.4). A compromised discovery mec
 
 | Mechanism | Phase | Role |
 |---|---|---|
-| Manual (fp + address, QR) | 1 ✅ (p33r0x-p2pctl) | Fallback and first contact; maximum trust |
+| Manual (fp + address, QR) | 1 ✅ (p33r0x-ctl) | Fallback and first contact; maximum trust |
 | LAN multicast/mDNS beacons | 2 (opt.) | Convenience on a local network: the node announces itself, peers reply |
 | **DHT Kademlia** (§4.1) | 2 (**primary**) | Descriptor/name lookup by fp or name; global scale |
 | **IRC-like rendezvous** | 2 (opt., auxiliary) | Bootstrap when the DHT is unavailable/partitioned; low-infrastructure directory |
@@ -522,7 +522,7 @@ node self-announcements.
 2. **IRC rendezvous — optional auxiliary**: bootstrap +
    low-infrastructure directory; opt-in; the privacy variants above.
 3. **LAN multicast/mDNS** — local-network convenience (optional).
-4. **Manual/QR** — fallback and maximum trust (already in p33r0x-p2pctl).
+4. **Manual/QR** — fallback and maximum trust (already in p33r0x-ctl).
 
 Discovery results are **cached** with a TTL and re-verified by fingerprint at
 handshake; a cache hit does not skip the fingerprint check.
@@ -707,7 +707,7 @@ A separate document `docs/THREAT_MODEL.md` — in Phase 1 (detailed, with diagra
 | Phase | Content | Acceptance artifacts |
 |---|---|---|
 | **0. Crypto PoC** | library selection (§3.2), all primitives + VKO, test vectors, benchmark | ✅ done: docs/PHASE0.en.md, tests/phase0/ — all green |
-| **1. Identity + direct** | keys, fingerprints, handshake, envelopes, 2 nodes over LAN, p2pctl CLI; **crypto suite and versioning infrastructure (§3.7)** | ✅ done: `core/crypto` + `core/identity` (keystore/PBKDF2-HMAC-Streebog, Identity, device certs, **RotationCert**, contacts) + `core/protocol` (handshake with mutual signatures, fingerprint checks and **crypto suite agreement** (§3.7, VERSIONING §4), session: envelopes/replay/TTL, **suite registry** `suite.h`) + `core/net` (TCP frames) + `core/i18n` (gettext/NLS, `po/ru.po` — 92 msgid, docs/I18N.en.md) + **`cli/p2pctl`** (listen/connect, TOFU fingerprint check `--expect-fp`/`--yes`/tty prompt, encrypted and plaintext identity, RU localization) — **84 tests green** (dev/asan/tsan/release, clang-tidy 0, docs EN+RU 0 warnings). Fingerprint bound to the suite (VERSIONING §6.1); the phase checklist (docs/VERSIONING.en.md §10) is closed. Integration test: two nodes over loopback TCP exchanged encrypted messages; CLI demo: direct connection both ways, identity reuse, loading an encrypted container, rejecting a wrong password, enforcement `--expect-fp`, RU UI. The core is a shared library `libp33r0x_core.so` installed per FHS (lib/include/pkgconfig/locale). Next — Phase 2: DHT and peer discovery (§5.8) |
+| **1. Identity + direct** | keys, fingerprints, handshake, envelopes, 2 nodes over LAN, ctl CLI; **crypto suite and versioning infrastructure (§3.7)** | ✅ done: `core/crypto` + `core/identity` (keystore/PBKDF2-HMAC-Streebog, Identity, device certs, **RotationCert**, contacts) + `core/protocol` (handshake with mutual signatures, fingerprint checks and **crypto suite agreement** (§3.7, VERSIONING §4), session: envelopes/replay/TTL, **suite registry** `suite.h`) + `core/net` (TCP frames) + `core/i18n` (gettext/NLS, `po/ru.po` — 92 msgid, docs/I18N.en.md) + **`cli/ctl`** (listen/connect, TOFU fingerprint check `--expect-fp`/`--yes`/tty prompt, encrypted and plaintext identity, RU localization) — **84 tests green** (dev/asan/tsan/release, clang-tidy 0, docs EN+RU 0 warnings). Fingerprint bound to the suite (VERSIONING §6.1); the phase checklist (docs/VERSIONING.en.md §10) is closed. Integration test: two nodes over loopback TCP exchanged encrypted messages; CLI demo: direct connection both ways, identity reuse, loading an encrypted container, rejecting a wrong password, enforcement `--expect-fp`, RU UI. The core is a shared library `libp33r0x_core.so` installed per FHS (lib/include/pkgconfig/locale). Next — Phase 2: DHT and peer discovery (§5.8) |
 | **2. DHT + NAT traversal** (almost done) | Kademlia on Streebog, bootstrap, hole punching, direct connections; peer discovery (§5.8: DHT primary, IRC-rendezvous auxiliary, LAN multicast). **Done (2026-12-16)**: DHT (`core/dht`: NodeId = Streebog-256 of the identity, routing table, owner-signed records, store/lookup with replication), bootstrap (config -> DNS -> IRC -> mDNS, each method disableable), reliable UDP with hole punching (steps A–B §5.2: addr-echo, NAT type probe, address records in the DHT, rendezvous relay + daemon `p33r0x-relayd`), 222 tests green. **Left for acceptance**: verification on real NATs — direct-connection success statistics ≥ 70 % (VPS/real networks; in the sandbox — loopback logic) | 2 nodes behind different NATs exchanged messages; success statistics |
 | **3. Onion routing** | chains, Sphinx cells, intro points, guard nodes | 1-1 chat only through relays; test "the relay does not see the plaintext" |
 | **4. Name service + TTL/mailbox** | name records, renewal, mailbox with TTL, offline delivery | sending to an offline recipient, delivery within TTL, expiry |
@@ -776,7 +776,7 @@ p33r0x/
   core/                 <- C++20 библиотека (crypto, i18n, net, dht, onion,
                            sync, storage) — shared libp33r0x_core.so
   daemon/               <- сетевой демон + БД
-  cli/                  <- p33r0x-p2pctl, p33r0x-seedgen
+  cli/                  <- p33r0x-ctl, p33r0x-seedgen
   relay/                <- relayd
   clients/
     qt-linux/

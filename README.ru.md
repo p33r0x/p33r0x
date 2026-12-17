@@ -114,22 +114,22 @@ DESTDIR=$PWD/stage cmake --install build/release   # стадинг для па�
   (публичный интерфейс + проверка версии, `SameMajorVersion`)
 - `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config (для не-CMake потребителей)
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — каталоги переводов
-- `<bindir>/p33r0x-p2pctl` — консольный клиент (ниже)
+- `<bindir>/p33r0x-ctl` — консольный клиент (ниже)
 - `<bindir>/p33r0x-seedgen` — генератор DNS-seed манифеста
 - `<bindir>/p33r0x-relayd` — демон rendezvous-реле
 - `<systemd-unit-dir>/p33r0x-relayd.service` — systemd-юнит для relayd
   (по умолчанию `lib/systemd/system`, переопределяется `-DP33R0X_SYSTEMD_UNIT_DIR=`)
 - `<sysconfdir>/p33r0x/relayd.yaml` — дефолтный конфиг relayd
 
-## CLI: p33r0x-p2pctl
+## CLI: p33r0x-ctl
 
-Консольный клиент фазы 1 (`p33r0x-p2pctl`): прямое соединение двух узлов по TCP
+Консольный клиент фазы 1 (`p33r0x-ctl`): прямое соединение двух узлов по TCP
 с рукопожатием v1 и сквозным шифрованием. Устанавливается в `<bindir>`.
 
 ```sh
-p33r0x-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
+p33r0x-ctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
                       [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
-p33r0x-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
+p33r0x-ctl connect [--identity FILE] [--password PW] [--plaintext]
                       [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
 ```
 
@@ -143,12 +143,12 @@ p33r0x-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
 
 ```sh
 # терминал 1 — слушать
-p33r0x-p2pctl listen --port 5555 --yes
+p33r0x-ctl listen --port 5555 --yes
 # терминал 2 — подключиться и писать
-p33r0x-p2pctl connect --yes localhost 5555
+p33r0x-ctl connect --yes localhost 5555
 ```
 
-Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (каталоги из установки либо
+Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (каталоги из установки либо
 `--catalog-dir build/dev/po` для запусков из дерева сборки).
 
 Другие бинарники: `p33r0x-seedgen` генерирует DNS-seed манифест (hex для
@@ -203,7 +203,7 @@ cmake --build build/dev --target doc-ru  # только русский
   - `core/bootstrap` — цепочка обнаружения config -> DNS (seed-манифест) ->
     IRC -> mDNS (каждый способ отключается в конфиге);
   - `core/i18n` — локализация gettext (`po/ru.po`, 106 строк).
-- **CLI** — `p33r0x-p2pctl` (`listen`/`connect`, TOFU-сверка отпечатка,
+- **CLI** — `p33r0x-ctl` (`listen`/`connect`, TOFU-сверка отпечатка,
   зашифрованная и открытая идентичность, русская локализация),
   `p33r0x-seedgen` (генератор DNS-seed манифеста), `p33r0x-relayd` (демон
   rendezvous-реле); устанавливаются в `<bindir>`.

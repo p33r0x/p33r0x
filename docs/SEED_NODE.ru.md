@@ -18,7 +18,7 @@ Seed-узел — это демон `p33r0x-relayd` (rendezvous-реле, PLAN �
 emerge net-p2p/p33r0x
 ```
 
-Пакет ставит: `p33r0x-relayd`, `p33r0x-p2pctl`, `p33r0x-seedgen`,
+Пакет ставит: `p33r0x-relayd`, `p33r0x-ctl`, `p33r0x-seedgen`,
 systemd-юнит, `/etc/p33r0x/relayd.yaml` и тянет `acct-user/p33r0x` +
 `acct-group/p33r0x` (RDEPEND).
 
@@ -71,10 +71,22 @@ firewall-cmd --permanent --add-port=4202/tcp && firewall-cmd --reload
 
 Генерация (`p33r0x-seedgen`):
 
+`node_id` — 256-битный идентификатор узла DHT (Стрибог-256 от
+`"p33r0x/nodeid/v1" || x||y` открытого ключа аккаунта; PLAN §5.2).
+Аккаунт seed-узла — зашифрованный контейнер с паролем; если файла ещё
+нет, он создаётся при первом запуске (пароль запрашивается
+интерактивно). Получить `node_id` из аккаунта seed-узла:
+
+```sh
+p33r0x-ctl nodeid --identity /path/to/p33r0x-identity.pem
+# local identity: <отпечаток>
+# node_id: <hex64>
+```
+
 ```sh
 cat > /tmp/seed-peers.yaml << 'YAML'
 bootstrap:
-  - {node_id: "<hex64>", host: seed.p33r0x.io, port: 4202}
+  - {node_id: "<hex64 из nodeid>", host: seed.p33r0x.io, port: 4202}
 YAML
 p33r0x-seedgen --ttl 604800 /tmp/seed-peers.yaml
 ```

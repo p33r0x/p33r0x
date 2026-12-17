@@ -113,22 +113,22 @@ What is installed:
   (public interface + a version check, `SameMajorVersion`)
 - `<libdir>/pkgconfig/p33r0x-core.pc` — pkg-config (non-CMake consumers)
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
-- `<bindir>/p33r0x-p2pctl` — the console client (below)
+- `<bindir>/p33r0x-ctl` — the console client (below)
 - `<bindir>/p33r0x-seedgen` — the DNS-seed manifest generator
 - `<bindir>/p33r0x-relayd` — the rendezvous relay daemon
 - `<systemd-unit-dir>/p33r0x-relayd.service` — the systemd unit for relayd
   (default `lib/systemd/system`, override with `-DP33R0X_SYSTEMD_UNIT_DIR=`)
 - `<sysconfdir>/p33r0x/relayd.yaml` — the default relayd configuration
 
-## CLI: p33r0x-p2pctl
+## CLI: p33r0x-ctl
 
-The phase-1 console client (`p33r0x-p2pctl`): a direct connection between two nodes
+The phase-1 console client (`p33r0x-ctl`): a direct connection between two nodes
 over TCP with a v1 handshake and end-to-end encryption. Installed to `<bindir>`.
 
 ```sh
-p33r0x-p2pctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
+p33r0x-ctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
                       [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
-p33r0x-p2pctl connect [--identity FILE] [--password PW] [--plaintext]
+p33r0x-ctl connect [--identity FILE] [--password PW] [--plaintext]
                       [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
 ```
 
@@ -142,12 +142,12 @@ Demo (two terminals):
 
 ```sh
 # terminal 1 — listen
-p33r0x-p2pctl listen --port 5555 --yes
+p33r0x-ctl listen --port 5555 --yes
 # terminal 2 — connect and write
-p33r0x-p2pctl connect --yes localhost 5555
+p33r0x-ctl connect --yes localhost 5555
 ```
 
-Russian UI: `LANG=ru_RU.UTF-8 p33r0x-p2pctl ...` (catalogs from the installation or
+Russian UI: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (catalogs from the installation or
 `--catalog-dir build/dev/po` for runs from the build tree).
 
 Other binaries: `p33r0x-seedgen` generates the DNS-seed manifest (hex for the
@@ -201,7 +201,7 @@ What is ready:
   - `core/bootstrap` — the discovery chain config -> DNS (seed manifest) ->
     IRC -> mDNS (each method can be disabled in the config);
   - `core/i18n` — gettext localization (`po/ru.po`, 106 strings).
-- **CLI** — `p33r0x-p2pctl` (`listen`/`connect`, TOFU fingerprint check,
+- **CLI** — `p33r0x-ctl` (`listen`/`connect`, TOFU fingerprint check,
   encrypted and plaintext identity, Russian localization), `p33r0x-seedgen`
   (DNS-seed manifest generator), `p33r0x-relayd` (rendezvous relay daemon);
   installed to `<bindir>`.

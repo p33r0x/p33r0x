@@ -17,150 +17,158 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:144
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:144
 msgid "password: "
 msgstr "пароль: "
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:170
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:170
 msgid "no password given and stdin is not a terminal; use --password"
 msgstr ""
 "пароль не задан, а stdin не является терминалом; используйте --password"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:180
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:180
 msgid "identity not found, creating a new one..."
 msgstr "аккаунт не найден, создаю новый..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:187
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:187
 msgid "WARNING: saving identity UNENCRYPTED (plaintext PEM)"
 msgstr "ПРЕДУПРЕЖДЕНИЕ: аккаунт сохраняется БЕЗ шифрования (открытый PEM)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:194
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:194
 #, c++-format
 msgid "identity created: {0}"
 msgstr "аккаунт создан: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:201
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:201
 msgid ""
 "identity is encrypted; provide --password (or delete the file to recreate it)"
 msgstr ""
 "аккаунт зашифрован; укажите --password (или удалите файл, чтобы создать "
 "новый)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:221
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:221
 #, c++-format
 msgid "invalid fingerprint: {0}"
 msgstr "неверный отпечаток: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:226
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:226
 #, c++-format
 msgid "peer fingerprint mismatch: expected {0}, got {1}"
 msgstr "отпечаток собеседника не совпадает: ожидался {0}, получен {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:233
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:233
 msgid "WARNING: peer fingerprint not verified (--yes)"
 msgstr "ПРЕДУПРЕЖДЕНИЕ: отпечаток собеседника не проверен (--yes)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:238
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:238
 msgid "peer fingerprint not verified; use --expect-fp or --yes"
 msgstr "отпечаток собеседника не проверен; используйте --expect-fp или --yes"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:239
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:239
 #, c++-format
 msgid "peer fingerprint: {0}"
 msgstr "отпечаток собеседника: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:241
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:241
 msgid "trust this peer? [y/N] "
 msgstr "доверять этому собеседнику? [y/N] "
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:247
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:247
 msgid "aborted by user"
 msgstr "прервано пользователем"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:279
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:279
 #, c++-format
 msgid "peer message error: {0}"
 msgstr "ошибка сообщения от собеседника: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:284
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:284
 #, c++-format
 msgid "peer: {0}"
 msgstr "собеседник: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:286
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:286
 #, c++-format
 msgid "(unsupported message type {0}, {1} bytes)"
 msgstr "(неподдерживаемый тип сообщения {0}, {1} байт)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:294
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:294
 msgid "peer disconnected"
 msgstr "собеседник отключился"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:350
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:350
 #, c++-format
 msgid "send failed: {0}"
 msgstr "не удалось отправить: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:382
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:418
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:382
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:418
 #, c++-format
 msgid "local identity: {0}"
 msgstr "локальный аккаунт: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:386
+#, c++-format
+msgid "node_id: {0}"
+msgstr "node_id: {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:386
 #, c++-format
 msgid "listening on port {0}..."
 msgstr "слушаю порт {0}..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:387
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:387
 msgid "waiting for connection..."
 msgstr "ожидание подключения..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:394
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:429
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:394
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:429
 msgid "malformed handshake message from peer"
 msgstr "некорректное сообщение рукопожатия от собеседника"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:396
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:396
 msgid "peer connected"
 msgstr "собеседник подключился"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:452
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:455
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:452
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:455
 #, c++-format
 msgid "invalid port: {0}"
 msgstr "неверный порт: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:469
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:469
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:90
 #, c++-format
 msgid "option {0} requires a value"
 msgstr "для опции {0} требуется значение"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:508
-msgid "missing mode: expected 'listen' or 'connect'"
-msgstr "не задан режим: ожидается 'listen' или 'connect'"
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:508
+msgid "missing mode: expected 'listen', 'connect' or 'nodeid'"
+msgstr "не задан режим: ожидается 'listen', 'connect' или 'nodeid'"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:514
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:514
 msgid "listen takes no positional arguments"
 msgstr "режим listen не принимает позиционных аргументов"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:519
+msgid "nodeid takes no positional arguments"
+msgstr "режим nodeid не принимает позиционных аргументов"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:519
 msgid "connect requires HOST and PORT"
 msgstr "режим connect требует HOST и PORT"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:525
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:525
 #, c++-format
 msgid "unknown mode: {0}"
 msgstr "неизвестный режим: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:536
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:536
 msgid ""
 "Usage:\n"
-"  p33r0x-p2pctl listen [options]\n"
-"  p33r0x-p2pctl connect [options] HOST PORT\n"
-"  p33r0x-p2pctl --version\n"
-"  p33r0x-p2pctl --help\n"
+"  p33r0x-ctl listen [options]\n"
+"  p33r0x-ctl connect [options] HOST PORT\n"
+"  p33r0x-ctl nodeid [options]\n"
+"  p33r0x-ctl --version\n"
+"  p33r0x-ctl --help\n"
 "\n"
 "Options:\n"
 "  --identity FILE     identity file (default: ./p33r0x-identity.pem)\n"
@@ -173,10 +181,11 @@ msgid ""
 "  --catalog-dir DIR   locale catalog directory (development runs)\n"
 msgstr ""
 "Использование:\n"
-"  p33r0x-p2pctl listen [опции]\n"
-"  p33r0x-p2pctl connect [опции] HOST PORT\n"
-"  p33r0x-p2pctl --version\n"
-"  p33r0x-p2pctl --help\n"
+"  p33r0x-ctl listen [опции]\n"
+"  p33r0x-ctl connect [опции] HOST PORT\n"
+"  p33r0x-ctl nodeid [опции]\n"
+"  p33r0x-ctl --version\n"
+"  p33r0x-ctl --help\n"
 "\n"
 "Опции:\n"
 "  --identity FILE     файл аккаунта (по умолчанию: ./p33r0x-identity.pem)\n"
@@ -192,12 +201,12 @@ msgstr ""
 "  --catalog-dir DIR   каталог каталогов локализации (для запусков из дерева "
 "сборки)\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:581
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:581
 #, c++-format
-msgid "p33r0x-p2pctl {0}"
-msgstr "p33r0x-p2pctl {0}"
+msgid "p33r0x-ctl {0}"
+msgstr "p33r0x-ctl {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/p2pctl.cpp:605
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:605
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:290
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:316
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:184
