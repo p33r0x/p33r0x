@@ -124,6 +124,22 @@ void save_key_plaintext(const std::string& path, const crypto::KeyPair& kp);
  */
 crypto::KeyPair load_key(const std::string& path, std::string_view password);
 
+/**
+ * \if RUSSIAN
+ * \brief Проверка, является ли файл зашифрованным контейнером (магия + версия
+ *        в первых байтах); открытый PEM не подходит. Ошибку ввода-вывода
+ *        трактует как «не зашифрован» (false). Нужно демонам, которым нужен
+ *        пароль до загрузки (интерактивного запроса у них нет).
+ * \else
+ * \brief Whether the file is an encrypted container (magic + version in the
+ *        leading bytes); a plaintext PEM does not match. An I/O error is
+ *        treated as "not encrypted" (false). Needed by daemons that must know
+ *        whether a password is required before loading (they have no
+ *        interactive prompt).
+ * \endif
+ */
+bool is_encrypted_container(const std::string& path);
+
 } // namespace p33r0x::identity
 
 #endif // P33R0X_CORE_IDENTITY_KEYSTORE_H

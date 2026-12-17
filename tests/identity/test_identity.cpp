@@ -177,6 +177,21 @@ TEST(KeyStore, PlaintextPem)
     EXPECT_EQ(loaded.fingerprint(), id.fingerprint);
 }
 
+TEST(KeyStore, IsEncryptedContainerDetectsFormat)
+{
+    const auto id = Identity::create();
+
+    const std::string enc = tmppath("detect_enc.bin");
+    save_key_encrypted(enc, id.key, "pw", kTestIters);
+    EXPECT_TRUE(is_encrypted_container(enc));
+
+    const std::string plain = tmppath("detect_plain.pem");
+    save_key_plaintext(plain, id.key);
+    EXPECT_FALSE(is_encrypted_container(plain));
+
+    EXPECT_FALSE(is_encrypted_container(tmppath("detect_missing.bin")));
+}
+
 TEST(KeyStore, GarbageThrows)
 {
     const std::string gpath = tmppath("garbage.pem");

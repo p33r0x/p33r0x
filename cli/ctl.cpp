@@ -76,11 +76,6 @@ namespace
 // Default identity file (relative to the working directory).
 constexpr const char* kDefaultIdentity = "p33r0x-identity.pem";
 
-// Magic of the encrypted keystore container (see core/identity/keystore.h).
-// Hard-coded here to detect the format without adding a core API.
-constexpr const char* kContainerMagic   = "P33R0XKEY";
-constexpr uint8_t     kContainerVersion = 0x01;
-
 /**
  * \if RUSSIAN
  * \brief Параметры командной строки.
@@ -147,19 +142,6 @@ std::string prompt_password()
     return read_line(true);
 }
 
-// True when the file starts with the encrypted keystore container magic
-// (see core/identity/keystore.h); a plaintext PEM does not match.
-bool is_encrypted_container(const std::string& path)
-{
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
-        return false;
-    std::array<char, 10> magic{};
-    f.read(magic.data(), static_cast<std::streamsize>(magic.size()));
-    return f.gcount() == static_cast<std::streamsize>(magic.size())
-           && std::memcmp(magic.data(), kContainerMagic, std::strlen(kContainerMagic)) == 0
-           && static_cast<uint8_t>(magic[9]) == kContainerVersion;
-}
 
 // Password for an encrypted identity: --password, or an interactive prompt
 // when stdin is a terminal.
@@ -196,7 +178,7 @@ crypto::KeyPair load_or_create_identity(Options& opt)
         std::cout << i18n::format(gettext("identity created: {0}"), opt.identity_path) << "\n";
         return kp;
     }
-    if (is_encrypted_container(opt.identity_path))
+    if (identity::is_encrypted_container(opt.identity_path))
     {
         if (opt.plaintext)
             throw std::runtime_error(

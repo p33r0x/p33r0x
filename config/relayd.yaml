@@ -2,6 +2,10 @@
 #
 # All keys are optional; the values below are the built-in defaults.
 # The daemon starts without this file (defaults) — copy it here to tune.
+#
+# Roles: the rendezvous relay is always on; the DHT node and the addr-echo
+# service are opt-in (the `enabled` flags below). The DHT role needs a node
+# account (identity) — create it first with `p33r0x-ctl nodeid`.
 
 listen:
   host: "0.0.0.0"        # listen address (empty = all interfaces)
@@ -10,3 +14,31 @@ listen:
 policy:
   max_connections: 64    # concurrent connection cap (PLAN §5.3)
   io_timeout_ms: 5000    # per-connection I/O timeout, ms
+
+# The node account (identity), used by the DHT role. The daemon loads it
+# non-interactively (it has no tty): an encrypted container needs a password
+# from the P33R0X_IDENTITY_PASSWORD environment variable — the systemd unit
+# supplies it via EnvironmentFile=/etc/p33r0x/relayd.env — or from
+# password_file; a plaintext PEM loads directly (protected by its 0600 mode).
+# The daemon never creates the identity; make it first:
+#   p33r0x-ctl nodeid --identity /var/lib/p33r0x/identity.pem
+identity:
+  path: /var/lib/p33r0x/identity.pem
+  # password_env: P33R0X_IDENTITY_PASSWORD    # environment variable with the password
+  # password_file: /etc/p33r0x/identity.pass  # or a file (first line) with the password
+
+# DHT node role. Serving-only in v1: it answers FIND_NODE/STORE/GET from a
+# routing table seeded from `bootstrap` and does not actively dial peers.
+# The node_id printed at startup is the hex64 for the DNS-seed manifest.
+dht:
+  enabled: false         # set true to run the DHT role (needs identity.path)
+  host: "0.0.0.0"        # DHT-RPC listen address
+  port: 4203             # DHT-RPC port (TCP; 0 = ephemeral)
+  k: 20                  # routing-table bucket size
+  bootstrap: []          # optional static contacts: [{node_id, host, port}, ...]
+
+# addr-echo role: a STUN-like UDP observed-address service (PLAN §5.2 step A).
+addr_echo:
+  enabled: false         # set true to run the addr-echo service
+  host: "0.0.0.0"        # listen address
+  port: 4204             # UDP port (0 = ephemeral)

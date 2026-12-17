@@ -115,7 +115,7 @@ What is installed:
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — translation catalogs
 - `<bindir>/p33r0x-ctl` — the console client (below)
 - `<bindir>/p33r0x-seedgen` — the DNS-seed manifest generator
-- `<bindir>/p33r0x-relayd` — the rendezvous relay daemon
+- `<bindir>/p33r0x-relayd` — the seed node daemon (rendezvous relay, DHT, addr-echo)
 - `<systemd-unit-dir>/p33r0x-relayd.service` — the systemd unit for relayd
   (default `lib/systemd/system`, override with `-DP33R0X_SYSTEMD_UNIT_DIR=`)
 - `<sysconfdir>/p33r0x/relayd.yaml` — the default relayd configuration
@@ -151,10 +151,12 @@ Russian UI: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (catalogs from the installation or
 `--catalog-dir build/dev/po` for runs from the build tree).
 
 Other binaries: `p33r0x-seedgen` generates the DNS-seed manifest (hex for the
-seed domain's TXT record; `--help`); `p33r0x-relayd` runs the rendezvous relay
-daemon — YAML configuration (`/etc/p33r0x/relayd.yaml`; the built-in defaults
-are used when the file is missing; `--config PATH` overrides), a systemd unit,
-graceful SIGINT/SIGTERM shutdown.
+seed domain's TXT record; `--help`); `p33r0x-relayd` is the seed node daemon
+(the rendezvous relay is always on; the DHT node and addr-echo roles are
+optional, in the config) — YAML configuration (`/etc/p33r0x/relayd.yaml`; the
+built-in defaults are used when the file is missing; `--config PATH`
+overrides), a systemd unit, graceful SIGINT/SIGTERM shutdown. Details:
+`docs/SEED_NODE.en.md`.
 
 ## Documentation
 
@@ -203,8 +205,8 @@ What is ready:
   - `core/i18n` — gettext localization (`po/ru.po`, 106 strings).
 - **CLI** — `p33r0x-ctl` (`listen`/`connect`, TOFU fingerprint check,
   encrypted and plaintext identity, Russian localization), `p33r0x-seedgen`
-  (DNS-seed manifest generator), `p33r0x-relayd` (rendezvous relay daemon);
-  installed to `<bindir>`.
+  (DNS-seed manifest generator), `p33r0x-relayd` (seed node daemon:
+  rendezvous relay, DHT, addr-echo); installed to `<bindir>`.
 - **Quality** — 222 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
   documentation EN+RU: 0 warnings.
 

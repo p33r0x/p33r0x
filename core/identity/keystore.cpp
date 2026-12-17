@@ -18,6 +18,7 @@
 
 #include "i18n.h"
 
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -178,6 +179,17 @@ crypto::KeyPair load_key(const std::string& path, std::string_view password)
     // the EVP_PKEY (the return expression is evaluated before the guards die).
     const WipeOnExit<std::vector<uint8_t>> pem_wipe{ &pem };
     return crypto::KeyPair::from_priv_pem({ reinterpret_cast<const char*>(pem.data()), pem.size() });
+}
+
+bool is_encrypted_container(const std::string& path)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f)
+        return false;
+    std::array<char, 10> buf{};
+    f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+    return f.gcount() == static_cast<std::streamsize>(buf.size())
+           && std::memcmp(buf.data(), kMagic.data(), kMagic.size()) == 0;
 }
 
 } // namespace p33r0x::identity

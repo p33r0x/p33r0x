@@ -116,7 +116,7 @@ DESTDIR=$PWD/stage cmake --install build/release   # стадинг для па�
 - `<localedir>/ru/LC_MESSAGES/p33r0x.mo` — каталоги переводов
 - `<bindir>/p33r0x-ctl` — консольный клиент (ниже)
 - `<bindir>/p33r0x-seedgen` — генератор DNS-seed манифеста
-- `<bindir>/p33r0x-relayd` — демон rendezvous-реле
+- `<bindir>/p33r0x-relayd` — демон seed-узла (rendezvous-реле, DHT, addr-echo)
 - `<systemd-unit-dir>/p33r0x-relayd.service` — systemd-юнит для relayd
   (по умолчанию `lib/systemd/system`, переопределяется `-DP33R0X_SYSTEMD_UNIT_DIR=`)
 - `<sysconfdir>/p33r0x/relayd.yaml` — дефолтный конфиг relayd
@@ -152,10 +152,11 @@ p33r0x-ctl connect --yes localhost 5555
 `--catalog-dir build/dev/po` для запусков из дерева сборки).
 
 Другие бинарники: `p33r0x-seedgen` генерирует DNS-seed манифест (hex для
-TXT-записи seed-домена; `--help`); `p33r0x-relayd` запускает демон
-rendezvous-реле — конфиг на YAML (`/etc/p33r0x/relayd.yaml`; если файла нет —
+TXT-записи seed-домена; `--help`); `p33r0x-relayd` — демон seed-узла
+(rendezvous-реле включён всегда; роли DHT-узла и addr-echo — опционально,
+в конфиге) — конфиг на YAML (`/etc/p33r0x/relayd.yaml`; если файла нет —
 встроенные дефолты; `--config PATH` — явный путь), systemd-юнит, graceful-
-остановка по SIGINT/SIGTERM.
+остановка по SIGINT/SIGTERM. Подробно — `docs/SEED_NODE.ru.md`.
 
 ## Документация
 
@@ -206,7 +207,7 @@ cmake --build build/dev --target doc-ru  # только русский
 - **CLI** — `p33r0x-ctl` (`listen`/`connect`, TOFU-сверка отпечатка,
   зашифрованная и открытая идентичность, русская локализация),
   `p33r0x-seedgen` (генератор DNS-seed манифеста), `p33r0x-relayd` (демон
-  rendezvous-реле); устанавливаются в `<bindir>`.
+  seed-узла: rendezvous-реле, DHT, addr-echo); устанавливаются в `<bindir>`.
 - **Качество** — 222 теста зелёные (dev/asan/tsan/release); clang-tidy: 0
   замечаний; документация EN+RU: 0 предупреждений.
 

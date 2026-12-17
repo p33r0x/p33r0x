@@ -14,16 +14,17 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://gnu.org>.
 
-# p33r0x-relayd — the rendezvous relay daemon (PLAN §5.2 step B).
+# p33r0x-relayd — the p33r0x seed node daemon (multi-role; PLAN §5.2–5.3).
 #
 # The binary path is templated by CMake (@CMAKE_INSTALL_FULL_BINDIR@). The
-# The daemon reads /etc/p33r0x/relayd.yaml when present and falls back to its
+# daemon reads /etc/p33r0x/relayd.yaml when present and falls back to its
 # built-in defaults when it is missing, so the service starts on a fresh
 # install. It runs as the unprivileged p33r0x user/group (acct-user/p33r0x,
-# acct-group/p33r0x); the listen port (4202) needs no privileges.
+# acct-group/p33r0x); the listen ports (4202 TCP, plus 4203/4204 when the
+# optional DHT / addr-echo roles are enabled) need no privileges.
 
 [Unit]
-Description=p33r0x rendezvous relay daemon
+Description=p33r0x seed node daemon (rendezvous relay, DHT, addr-echo)
 Documentation=https://github.com/p33r0x/p33r0x
 After=network-online.target
 Wants=network-online.target
@@ -33,6 +34,11 @@ Type=simple
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/p33r0x-relayd
 User=p33r0x
 Group=p33r0x
+# Identity password for the encrypted account (DHT role), from an optional
+# env file: create /etc/p33r0x/relayd.env (mode 600) with
+# P33R0X_IDENTITY_PASSWORD=... The leading "-" ignores a missing file, so a
+# plaintext identity (or no DHT role) needs no env file.
+EnvironmentFile=-/etc/p33r0x/relayd.env
 Restart=on-failure
 RestartSec=5s
 # Hardening.

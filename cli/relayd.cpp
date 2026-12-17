@@ -14,42 +14,71 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://gnu.org>.
 
-// p33r0x-relayd — the p33r0x rendezvous relay daemon (PLAN §5.2, step B).
+// p33r0x-relayd — the p33r0x seed node daemon (multi-role; PLAN §5.2–5.3).
 //
-// Runs a RendezvousServer: peers keep persistent connections, register with
-// their identity fingerprint (+ an optional observed UDP address), and
-// exchange observed addresses on request (the second address-exchange
-// channel after the DHT). The relay does not authenticate peers and does
-// not forward packets (that is phase 3, onion §5.4); an answer's address is
-// only a hint for hole punching — authenticity comes from the handshake.
+// Roles, each optionally enabled in the YAML config:
+//   - rendezvous relay (always on): peers keep persistent connections, register
+//     with their identity fingerprint (+ an optional observed UDP address), and
+//     exchange observed addresses on request (PLAN §5.2 step B). The relay does
+//     not authenticate peers and does not forward packets (phase 3, onion §5.4);
+//     an answer's address is only a hint for hole punching.
+//   - DHT node (`dht.enabled`): serves a DhtNode over TCP (FIND_NODE/STORE/GET),
+//     holding a routing table seeded from `dht.bootstrap`. Serving-only in v1:
+//     the node answers queries but does not actively dial peers (a null
+//     transport). Its identity (node_id) is derived from the account key at
+//     `identity.path` — the same hex64 that goes into the DNS-seed manifest.
+//   - addr-echo (`addr_echo.enabled`): a STUN-like UDP observed-address service
+//     (PLAN §5.2 step A).
 //
 // Configuration: a YAML file (default /etc/p33r0x/relayd.yaml; the built-in
-// defaults are used when the file is missing). A missing explicit --config
-// PATH is an error. See config/relayd.yaml.
+// defaults are used when the file is missing). A missing explicit --config PATH
+// is an error. See config/relayd.yaml.
+//
+// The identity is loaded non-interactively (a daemon has no tty): an encrypted
+// container needs a password from the environment (P33R0X_IDENTITY_PASSWORD,
+// supplied by the systemd unit's EnvironmentFile) or from identity.password_file;
+// a plaintext PEM loads directly (protected by its 0600 file mode). The daemon
+// never creates the identity — make it first with `p33r0x-ctl nodeid`.
 //
 // Usage:
 //   p33r0x-relayd [--config PATH]
 //
-// Runtime log lines (stdout) are plain English operational telemetry; the
-// CLI surface (usage/version/errors) goes through gettext() (docs/I18N.en.md).
+// Runtime log lines (stdout) are plain English operational telemetry; the CLI
+// surface (usage/version/errors) goes through gettext() (docs/I18N.en.md).
 
+#include "crypto/gost.h"
+#include "dht/dht_node.h"
+#include "dht/node_id.h"
+#include "dht/transport.h"
 #include "i18n.h"
+#include "identity/keystore.h"
+#include "net/addr_echo.h"
+#include "net/dht_transport.h"
 #include "net/rendezvous.h"
+#include "net/tcp.h"
 
 #include <yaml-cpp/yaml.h>
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
-namespace net  = p33r0x::net;
-namespace i18n = p33r0x::i18n;
+namespace crypto   = p33r0x::crypto;
+namespace dht      = p33r0x::dht;
+namespace identity = p33r0x::identity;
+namespace net      = p33r0x::net;
+namespace i18n     = p33r0x::i18n;
 
 #ifndef P33R0X_VERSION
 #    define P33R0X_VERSION "0.0.0" // NOLINT(cppcoreguidelines-macro-usage)
@@ -71,16 +100,102 @@ constexpr std::size_t kDefaultMaxConnections = 64;
 // Default per-connection I/O timeout, ms.
 constexpr uint32_t kDefaultIoTimeoutMs = 5000;
 
+// Default ports of the optional seed-node roles: DHT RPC (TCP) and addr-echo (UDP).
+constexpr uint16_t kDefaultDhtPort      = 4203;
+constexpr uint16_t kDefaultAddrEchoPort = 4204;
+
+// Default identity location (the acct-user/p33r0x home) and the environment
+// variable the systemd unit fills with the identity password.
+constexpr const char* kDefaultIdentityPath = "/var/lib/p33r0x/identity.pem";
+constexpr const char* kDefaultPasswordEnv  = "P33R0X_IDENTITY_PASSWORD";
+
 // Poll interval of the shutdown wait loop, ms.
 constexpr int kShutdownPollMs = 200;
 
-// Set by the signal handlers: the main loop stops the server gracefully.
+// Set by the signal handlers: the main loop stops the servers gracefully.
 // A mutable global is inherent to the signal-handler pattern.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<bool> g_stop{ false };
 
 void handle_signal([[maybe_unused]] int signo)
 { g_stop.store(true); }
+
+/**
+ * \if RUSSIAN
+ * \brief Настройки аккаунта (идентичности) узла: путь и способ получить пароль.
+ * \else
+ * \brief The node account (identity) settings: the path and how to get the password.
+ * \endif
+ */
+struct IdentityConfig
+{
+    /**
+     * \if RUSSIAN \brief Путь к файлу аккаунта. \else \brief The identity file path. \endif
+     */
+    std::string path = kDefaultIdentityPath;
+    /**
+     * \if RUSSIAN \brief Имя переменной окружения с паролем. \else \brief The environment variable holding the password. \endif
+     */
+    std::string password_env = kDefaultPasswordEnv;
+    /**
+     * \if RUSSIAN \brief Файл с паролем (альтернатива окружению). \else \brief A password file (alternative to the environment). \endif
+     */
+    std::string password_file;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Настройки роли DHT-узла (обслуживание FIND_NODE/STORE/GET).
+ * \else
+ * \brief The DHT node role settings (serving FIND_NODE/STORE/GET).
+ * \endif
+ */
+struct DhtConfig
+{
+    /**
+     * \if RUSSIAN \brief Включать ли роль DHT-узла. \else \brief Whether to enable the DHT node role. \endif
+     */
+    bool enabled = false;
+    /**
+     * \if RUSSIAN \brief Адрес прослушивания DHT-RPC (пусто — все интерфейсы). \else \brief The DHT-RPC listen address (empty — all interfaces). \endif
+     */
+    std::string host = kDefaultRelayHost;
+    /**
+     * \if RUSSIAN \brief Порт DHT-RPC (0 — эфемерный). \else \brief The DHT-RPC port (0 — ephemeral). \endif
+     */
+    uint16_t port = kDefaultDhtPort;
+    /**
+     * \if RUSSIAN \brief Размер bucket таблицы маршрутизации. \else \brief The routing-table bucket size. \endif
+     */
+    std::size_t k = dht::DhtNode::kDefaultK;
+    /**
+     * \if RUSSIAN \brief Статичные bootstrap-контакты в таблицу маршрутизации. \else \brief Static bootstrap contacts for the routing table. \endif
+     */
+    std::vector<dht::NodeContact> bootstrap;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Настройки роли addr-echo (STUN-подобный UDP-сервис).
+ * \else
+ * \brief The addr-echo role settings (a STUN-like UDP service).
+ * \endif
+ */
+struct AddrEchoConfig
+{
+    /**
+     * \if RUSSIAN \brief Включать ли роль addr-echo. \else \brief Whether to enable the addr-echo role. \endif
+     */
+    bool enabled = false;
+    /**
+     * \if RUSSIAN \brief Адрес прослушивания (пусто — все интерфейсы). \else \brief The listen address (empty — all interfaces). \endif
+     */
+    std::string host = kDefaultRelayHost;
+    /**
+     * \if RUSSIAN \brief Порт addr-echo (UDP; 0 — эфемерный). \else \brief The addr-echo port (UDP; 0 — ephemeral). \endif
+     */
+    uint16_t port = kDefaultAddrEchoPort;
+};
 
 /**
  * \if RUSSIAN
@@ -92,41 +207,37 @@ void handle_signal([[maybe_unused]] int signo)
 struct RelaydConfig
 {
     /**
-     * \if RUSSIAN
-     * \brief Адрес для прослушивания (пусто — все интерфейсы).
-     * \else
-     * \brief The listen address (empty — all interfaces).
-     * \endif
+     * \if RUSSIAN \brief Адрес прослушивания реле (пусто — все интерфейсы). \else \brief The relay listen address (empty — all interfaces). \endif
      */
     std::string host = kDefaultRelayHost;
     /**
-     * \if RUSSIAN
-     * \brief Порт прослушивания (0 — эфемерный).
-     * \else
-     * \brief The listen port (0 — ephemeral).
-     * \endif
+     * \if RUSSIAN \brief Порт прослушивания реле (0 — эфемерный). \else \brief The relay listen port (0 — ephemeral). \endif
      */
     uint16_t port = kDefaultRelayPort;
     /**
-     * \if RUSSIAN
-     * \brief Максимум одновременных соединений.
-     * \else
-     * \brief The maximum number of concurrent connections.
-     * \endif
+     * \if RUSSIAN \brief Максимум одновременных соединений реле. \else \brief The relay maximum number of concurrent connections. \endif
      */
     std::size_t max_connections = kDefaultMaxConnections;
     /**
-     * \if RUSSIAN
-     * \brief Таймаут ввода-вывода соединения, мс.
-     * \else
-     * \brief The per-connection I/O timeout, ms.
-     * \endif
+     * \if RUSSIAN \brief Таймаут ввода-вывода соединения реле, мс. \else \brief The relay per-connection I/O timeout, ms. \endif
      */
     uint32_t io_timeout_ms = kDefaultIoTimeoutMs;
+    /**
+     * \if RUSSIAN \brief Аккаунт узла (для роли DHT). \else \brief The node account (for the DHT role). \endif
+     */
+    IdentityConfig identity;
+    /**
+     * \if RUSSIAN \brief Роль DHT-узла. \else \brief The DHT node role. \endif
+     */
+    DhtConfig dht;
+    /**
+     * \if RUSSIAN \brief Роль addr-echo. \else \brief The addr-echo role. \endif
+     */
+    AddrEchoConfig addr_echo;
 };
 
 // Read a YAML scalar as T; a wrong type is a config error.
-template <typename T>
+template<typename T>
 T yaml_as(const YAML::Node& node, const std::string& field, const std::string& path)
 {
     try
@@ -140,8 +251,7 @@ T yaml_as(const YAML::Node& node, const std::string& field, const std::string& p
 }
 
 // Range-check a config value; out of range is a config error.
-uint64_t require_range(uint64_t v, uint64_t lo, uint64_t hi, const std::string& field,
-                       const std::string& path)
+uint64_t require_range(uint64_t v, uint64_t lo, uint64_t hi, const std::string& field, const std::string& path)
 {
     if (v < lo || v > hi)
         throw std::runtime_error(i18n::format(gettext("invalid {0} in config {1}"), field, path));
@@ -150,21 +260,62 @@ uint64_t require_range(uint64_t v, uint64_t lo, uint64_t hi, const std::string& 
 
 // The default config path (the sysconfdir baked in at build time).
 std::string default_config_path()
+{ return std::string(P33R0X_SYSCONFDIR "/p33r0x/relayd.yaml"); }
+
+/**
+ * \if RUSSIAN
+ * \brief Разобрать список bootstrap-контактов DHT (`dht.bootstrap`): каждый
+ *        элемент — map с node_id (hex64), host и port. Некорректная запись —
+ *        ошибка конфига (демон должен падать явно, а не молча терять контакт).
+ * \else
+ * \brief Parse a list of DHT bootstrap contacts (`dht.bootstrap`): each entry is
+ *        a map with node_id (hex64), host and port. A malformed entry is a config
+ *        error (the daemon must fail loudly, not silently drop a contact).
+ * \endif
+ */
+std::vector<dht::NodeContact> parse_contacts(const YAML::Node& seq, const std::string& path)
 {
-    return std::string(P33R0X_SYSCONFDIR "/p33r0x/relayd.yaml");
+    std::vector<dht::NodeContact> out;
+    if (!seq.IsDefined() || !seq.IsSequence())
+        return out;
+    for (const YAML::Node& entry : seq)
+    {
+        const YAML::Node id_node   = entry["node_id"];
+        const YAML::Node host_node = entry["host"];
+        const YAML::Node port_node = entry["port"];
+        if (!entry.IsMap() || !id_node.IsDefined() || !host_node.IsDefined() || !port_node.IsDefined())
+        {
+            throw std::runtime_error(i18n::format(
+                    gettext("bootstrap entry needs node_id, host, port (config {0})"), path));
+        }
+        dht::NodeId id;
+        if (!dht::NodeId::from_hex(id_node.Scalar(), id))
+        {
+            throw std::runtime_error(
+                    i18n::format(gettext("invalid node_id in bootstrap entry (config {0})"), path));
+        }
+        const uint64_t port = require_range(
+                yaml_as<uint64_t>(port_node, "bootstrap.port", path), 0, 65535, "bootstrap.port", path);
+        dht::NodeContact c;
+        c.id            = id;
+        c.endpoint.host = host_node.Scalar();
+        c.endpoint.port = static_cast<uint16_t>(port);
+        out.push_back(std::move(c));
+    }
+    return out;
 }
 
 /**
  * \if RUSSIAN
- * \brief Загрузить YAML-конфиг демона. Все ключи необязательны (отсутствующие
- *        — дефолты). Файл отсутствует: для явного пути — ошибка, для пути по
+ * \brief Загрузить YAML-конфиг демона. Все ключи необязательны (отсутствующие —
+ *        дефолты). Файл отсутствует: для явного пути — ошибка, для пути по
  *        умолчанию — предупреждение и дефолты. Повреждённый/неверный конфиг —
  *        ошибка.
  * \else
- * \brief Load the daemon's YAML config. All keys are optional (missing ones
- *        keep the defaults). A missing file: an error for an explicit path,
- *        a warning + the defaults for the default path. A malformed/invalid
- *        config is an error.
+ * \brief Load the daemon's YAML config. All keys are optional (missing ones keep
+ *        the defaults). A missing file: an error for an explicit path, a warning
+ *        + the defaults for the default path. A malformed/invalid config is an
+ *        error.
  * \endif
  */
 RelaydConfig load_config(const std::string& path, bool explicit_path)
@@ -175,7 +326,7 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
         if (explicit_path)
         {
             throw std::runtime_error(
-                i18n::format(gettext("cannot load config {0}: {1}"), path, "file not found"));
+                    i18n::format(gettext("cannot load config {0}: {1}"), path, "file not found"));
         }
         std::cout << "no config at " << path << ", using defaults\n";
         return cfg;
@@ -187,52 +338,194 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
     }
     catch (const YAML::Exception& e)
     {
-        throw std::runtime_error(i18n::format(gettext("cannot load config {0}: {1}"), path,
-                                              e.what()));
+        throw std::runtime_error(i18n::format(gettext("cannot load config {0}: {1}"), path, e.what()));
     }
     const YAML::Node listen = root["listen"];
     if (listen["host"])
         cfg.host = yaml_as<std::string>(listen["host"], "listen.host", path);
     if (listen["port"])
     {
-        const uint64_t port = require_range(yaml_as<uint64_t>(listen["port"], "listen.port", path),
-                                             0, 65535, "listen.port", path);
+        const uint64_t port = require_range(
+                yaml_as<uint64_t>(listen["port"], "listen.port", path), 0, 65535, "listen.port", path);
         cfg.port = static_cast<uint16_t>(port);
     }
     const YAML::Node policy = root["policy"];
     if (policy["max_connections"])
     {
-        const uint64_t max_conn =
-            require_range(yaml_as<uint64_t>(policy["max_connections"], "policy.max_connections",
-                                             path),
-                          1, 1000000, "policy.max_connections", path);
+        const uint64_t max_conn = require_range(
+                yaml_as<uint64_t>(policy["max_connections"], "policy.max_connections", path),
+                1,
+                1000000,
+                "policy.max_connections",
+                path);
         cfg.max_connections = static_cast<std::size_t>(max_conn);
     }
     if (policy["io_timeout_ms"])
     {
         const uint64_t timeout =
-            require_range(yaml_as<uint64_t>(policy["io_timeout_ms"], "policy.io_timeout_ms", path),
-                          100, 600000, "policy.io_timeout_ms", path);
+                require_range(yaml_as<uint64_t>(policy["io_timeout_ms"], "policy.io_timeout_ms", path),
+                              100,
+                              600000,
+                              "policy.io_timeout_ms",
+                              path);
         cfg.io_timeout_ms = static_cast<uint32_t>(timeout);
+    }
+
+    const YAML::Node ident = root["identity"];
+    if (ident["path"])
+        cfg.identity.path = yaml_as<std::string>(ident["path"], "identity.path", path);
+    if (ident["password_env"])
+        cfg.identity.password_env =
+                yaml_as<std::string>(ident["password_env"], "identity.password_env", path);
+    if (ident["password_file"])
+        cfg.identity.password_file =
+                yaml_as<std::string>(ident["password_file"], "identity.password_file", path);
+
+    const YAML::Node dht_node = root["dht"];
+    if (dht_node["enabled"])
+        cfg.dht.enabled = yaml_as<bool>(dht_node["enabled"], "dht.enabled", path);
+    if (dht_node["host"])
+        cfg.dht.host = yaml_as<std::string>(dht_node["host"], "dht.host", path);
+    if (dht_node["port"])
+    {
+        const uint64_t port = require_range(
+                yaml_as<uint64_t>(dht_node["port"], "dht.port", path), 0, 65535, "dht.port", path);
+        cfg.dht.port = static_cast<uint16_t>(port);
+    }
+    if (dht_node["k"])
+    {
+        const uint64_t k =
+                require_range(yaml_as<uint64_t>(dht_node["k"], "dht.k", path), 1, 4096, "dht.k", path);
+        cfg.dht.k = static_cast<std::size_t>(k);
+    }
+    if (dht_node["bootstrap"])
+        cfg.dht.bootstrap = parse_contacts(dht_node["bootstrap"], path);
+
+    const YAML::Node echo = root["addr_echo"];
+    if (echo["enabled"])
+        cfg.addr_echo.enabled = yaml_as<bool>(echo["enabled"], "addr_echo.enabled", path);
+    if (echo["host"])
+        cfg.addr_echo.host = yaml_as<std::string>(echo["host"], "addr_echo.host", path);
+    if (echo["port"])
+    {
+        const uint64_t port = require_range(
+                yaml_as<uint64_t>(echo["port"], "addr_echo.port", path), 0, 65535, "addr_echo.port", path);
+        cfg.addr_echo.port = static_cast<uint16_t>(port);
     }
     return cfg;
 }
+
+/**
+ * \if RUSSIAN
+ * \brief Достать пароль аккаунта: из password_file (первая строка) либо из
+ *        переменной окружения password_env. Если ни то и другое не дало пароль
+ *        — ошибка (зашифрованный контейнер без пароля не загрузить).
+ * \else
+ * \brief Get the account password: from password_file (first line) or from the
+ *        password_env environment variable. If neither yields a password — an
+ *        error (an encrypted container cannot load without one).
+ * \endif
+ */
+std::string identity_password(const IdentityConfig& icfg)
+{
+    if (!icfg.password_file.empty())
+    {
+        std::ifstream f(icfg.password_file);
+        if (!f)
+        {
+            throw std::runtime_error(i18n::format(
+                    gettext("cannot read identity password file: {0}"), icfg.password_file));
+        }
+        std::string line;
+        std::getline(f, line);
+        return line;
+    }
+    const char* env = std::getenv(icfg.password_env.c_str());
+    if (env != nullptr && *env != '\0')
+        return std::string(env);
+    throw std::runtime_error(i18n::format(
+            gettext("identity is encrypted but no password is set (set {0} via EnvironmentFile "
+                    "or identity.password_file)"),
+            icfg.password_env));
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Загрузить идентичность узла без интерактива (у демона нет tty):
+ *        зашифрованный контейнер требует пароль (identity_password), открытый
+ *        PEM грузится напрямую. Демон не создаёт идентичность — её делают
+ *        заранее (`p33r0x-ctl nodeid`).
+ * \else
+ * \brief Load the node identity non-interactively (a daemon has no tty): an
+ *        encrypted container needs a password (identity_password), a plaintext
+ *        PEM loads directly. The daemon never creates the identity — it is made
+ *        beforehand (`p33r0x-ctl nodeid`).
+ * \endif
+ */
+crypto::KeyPair load_identity(const IdentityConfig& icfg)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(icfg.path, ec))
+    {
+        throw std::runtime_error(i18n::format(gettext("identity file not found: {0}"), icfg.path));
+    }
+    if (identity::is_encrypted_container(icfg.path))
+        return identity::load_key(icfg.path, identity_password(icfg));
+    return identity::load_key(icfg.path, "");
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Транспорт-заглушка для обслуживающего DHT-узла: seed в v1 только
+ *        отвечает на запросы (rpc_* работают с локальными таблицей/хранилищем)
+ *        и активно ни к кому не стучится.
+ * \else
+ * \brief A null transport for the serving-only DHT node: the seed answers queries
+ *        in v1 (rpc_* work on the local table/store) and does not actively dial
+ *        peers.
+ * \endif
+ */
+class NullTransport final : public dht::Transport
+{
+public:
+    std::vector<dht::NodeContact> find_nodes(const dht::NodeContact& peer,
+                                             const dht::NodeId&      target,
+                                             std::size_t             k) override
+    {
+        (void)peer;
+        (void)target;
+        (void)k;
+        return {};
+    }
+    bool store(const dht::NodeContact& peer, const dht::Record& record) override
+    {
+        (void)peer;
+        (void)record;
+        return false;
+    }
+    bool get_record(const dht::NodeContact& peer, const dht::NodeId& key, dht::Record& out) override
+    {
+        (void)peer;
+        (void)key;
+        (void)out;
+        return false;
+    }
+};
 
 // Print the usage text. The literal must sit inside gettext() so that
 // xgettext extracts it (a bare variable literal is not extracted).
 void print_usage(const std::string& config_path)
 {
     std::cout << i18n::format(
-            gettext(
-            "Usage:\n"
-            "  p33r0x-relayd [options]\n"
-            "  p33r0x-relayd --version\n"
-            "  p33r0x-relayd --help\n"
-            "\n"
-            "Options:\n"
-            "  --config PATH         config file (default: {0}; the built-in\n"
-            "                        defaults are used when it is missing)\n"
-            "  --catalog-dir DIR     locale catalog directory (development runs)\n"),
+            gettext("Usage:\n"
+                    "  p33r0x-relayd [options]\n"
+                    "  p33r0x-relayd --version\n"
+                    "  p33r0x-relayd --help\n"
+                    "\n"
+                    "Options:\n"
+                    "  --config PATH         config file (default: {0}; the built-in\n"
+                    "                        defaults are used when it is missing)\n"
+                    "  --catalog-dir DIR     locale catalog directory (development runs)\n"),
             config_path)
               << "\n";
 }
@@ -287,26 +580,70 @@ int main(int argc, char** argv)
     if (!rest.empty())
     {
         print_usage(config_path);
-        std::cerr << i18n::format(gettext("error: {0}"),
-                                  gettext("relayd takes no positional arguments"))
+        std::cerr << i18n::format(gettext("error: {0}"), gettext("relayd takes no positional arguments"))
                   << "\n";
         return 1;
     }
 
     try
     {
-        const RelaydConfig            cfg = load_config(config_path, explicit_config);
+        const RelaydConfig cfg = load_config(config_path, explicit_config);
+
+        // DHT node role FIRST (optional; serving-only in v1): a bad identity or a
+        // missing/wrong password must fail before any port is bound, so the daemon
+        // never half-starts. Destruction order matters: the transport outlives the
+        // node, the node outlives the server.
+        std::unique_ptr<NullTransport>     null_transport;
+        std::unique_ptr<dht::DhtNode>      dht_node;
+        std::unique_ptr<net::DhtTcpServer> dht_server;
+        std::thread                        dht_thread;
+        if (cfg.dht.enabled)
+        {
+            const crypto::KeyPair id      = load_identity(cfg.identity);
+            const dht::NodeId     node_id = dht::node_id_from_public_key(id);
+            null_transport                = std::make_unique<NullTransport>();
+            const dht::Endpoint endpoint{ cfg.dht.host, cfg.dht.port };
+            dht_node = std::make_unique<dht::DhtNode>(node_id, *null_transport, cfg.dht.k, nullptr, endpoint);
+            const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);
+            net::TcpListener  listener = net::TcpListener::listen_on(cfg.dht.host, cfg.dht.port);
+            dht_server = std::make_unique<net::DhtTcpServer>(*dht_node, std::move(listener), cfg.dht.host);
+            std::cout << "p33r0x-relayd dht on " << (cfg.dht.host.empty() ? "0.0.0.0" : cfg.dht.host)
+                      << ":" << dht_server->port() << " node_id " << node_id.to_hex()
+                      << " contacts " << joined << "\n";
+            dht_thread = std::thread([s = dht_server.get()] { s->run(); });
+        }
+
+        // Rendezvous relay (always on).
         net::RendezvousServerOptions sopts;
         sopts.max_connections = cfg.max_connections;
         sopts.io_timeout_ms   = cfg.io_timeout_ms;
         net::RendezvousServer server(cfg.host, cfg.port, sopts);
         // Operational telemetry: plain English (not a user-facing UI string).
-        std::cout << "p33r0x-relayd " << P33R0X_VERSION << " listening on "
+        std::cout << "p33r0x-relayd " << P33R0X_VERSION << " rendezvous on "
                   << (cfg.host.empty() ? "0.0.0.0" : cfg.host) << ":" << server.port() << "\n";
+
+        // addr-echo role (optional; UDP). The destructor stops the background thread.
+        std::unique_ptr<net::AddrEchoServer> addr_echo;
+        if (cfg.addr_echo.enabled)
+        {
+            addr_echo = std::make_unique<net::AddrEchoServer>(cfg.addr_echo.host, cfg.addr_echo.port);
+            std::cout << "p33r0x-relayd addr-echo (udp) on "
+                      << (cfg.addr_echo.host.empty() ? "0.0.0.0" : cfg.addr_echo.host) << ":"
+                      << addr_echo->port() << "\n";
+        }
+
         static_cast<void>(std::signal(SIGINT, handle_signal));
         static_cast<void>(std::signal(SIGTERM, handle_signal));
         while (!g_stop.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(kShutdownPollMs));
+
+        // Graceful shutdown: stop the DHT server and join its thread (run() joins
+        // the connection threads before returning), stop addr-echo, stop the relay.
+        if (dht_server)
+            dht_server->stop();
+        if (dht_thread.joinable())
+            dht_thread.join();
+        addr_echo.reset();
         server.stop();
         std::cout << "stopped\n";
         return 0;
