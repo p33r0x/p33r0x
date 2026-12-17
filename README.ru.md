@@ -177,6 +177,7 @@ cmake --build build/dev --target doc-ru  # только русский
 - `docs/I18N.ru.md` / `docs/I18N.en.md` — локализация gettext: устройство, порядок работы, интеграция
 - `docs/RISKS.ru.md` / `docs/RISKS.en.md` — реестр рисков
 - `docs/PHASE0.ru.md` / `docs/PHASE0.en.md` — результаты проверки ГОСТ-стека (gost-engine)
+- `docs/SEED_NODE.ru.md` / `docs/SEED_NODE.en.md` — развёртывание seed-узла (VPS): relayd, файрвол, DNS-seed
 - `tests/phase0/` — PoC-тесты примитивов (CLI + EVP API)
 
 ## Статус

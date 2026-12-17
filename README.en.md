@@ -175,6 +175,7 @@ Project documents (bilingual — .ru.md / .en.md pairs):
 - `docs/I18N.ru.md` / `docs/I18N.en.md` — gettext localization: design, workflow, integration
 - `docs/RISKS.ru.md` / `docs/RISKS.en.md` — risk register
 - `docs/PHASE0.ru.md` / `docs/PHASE0.en.md` — GOST stack verification results (gost-engine)
+- `docs/SEED_NODE.ru.md` / `docs/SEED_NODE.en.md` — deploying the seed node (VPS): relayd, firewall, DNS seed
 - `tests/phase0/` — primitive PoC tests (CLI + EVP API)
 
 ## Status
