@@ -218,5 +218,17 @@ phase checklist (VERSIONING.md §10) is closed: the versioning and crypto
 agility infrastructure is in place — suite negotiation in signed handshake
 transcripts and a rotation certificate for key rotation.
 
-**Next**: the IRC bootstrap bot (`p33r0x-irc-bot`) and the p33r0x.io website;
-then phase 3 — onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.md §11.
+**Next**: verification on real NATs (phase 2 acceptance), then phase 3 —
+onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.md §11.
+
+## Community
+
+Discuss the project, report issues and hang out in the IRC channel
+**#p33r0x** on the **irc.libera.chat** network:
+
+- any IRC client: server `irc.libera.chat`, port 6667 (plain TCP) or
+  6697 (TLS), channel `#p33r0x`;
+- webchat (no client needed): <https://web.libera.chat/#p33r0x>.
+
+The rendezvous bot (`p33r0x-irc-bot`) lives in the same channel and
+answers the `!p33r0x-list` peer-catalogue queries.
