@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The matrix covers the four build presets used locally (dev, asan, tsan,
+# release) on hosted ubuntu-latest runners (Ubuntu 26.04: a recent g++,
+# OpenSSL >= 3.4).
+#
+# gost-engine (the GOST provider) is not in the distro packages, so it is
+# built from the upstream tarball - the same version Gentoo ships
+# (dev-libs/gost-engine 3.0.5) with the same flags its ebuild uses
+# (provider only, no ENGINE API). It is installed to /usr with an explicit
+# multiarch libdir, and the Test step points OPENSSL_MODULES at it (the
+# core loads the provider with OSSL_PROVIDER_load(nullptr, "gostprov"));
+# a file check below verifies the install location.
+#
+# Follow-ups (not yet gating): the doxygen docs and clang-tidy jobs -
+# their tool versions differ from the development Gentoo and would add
+# noise; the local presets remain the gate for those.
+
+jobs:
+  test:
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [dev, asan, tsan, release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config \
+            libssl-dev libyaml-cpp-dev libspdlog-dev libgtest-dev \
+            gettext
+
+      - name: Build and install gost-engine
+        run: |
+          curl -sSL https://github.com/gost-engine/engine/archive/refs/tags/v3.0.5.tar.gz | tar -xz -C /tmp
+          cmake -S /tmp/engine-3.0.5 -B /tmp/engine-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_INSTALL_LIBDIR=lib/x86_64-linux-gnu \
+            -DGOST_BUILD_ENGINE=OFF -DOPENSSL_ENGINES_DIR=unused
+          cmake --build /tmp/engine-build
+          sudo cmake --install /tmp/engine-build
+          # The provider must sit where the Test step points OPENSSL_MODULES;
+          # fail loudly here, not obscurely in every crypto test.
+          test -f /usr/lib/x86_64-linux-gnu/ossl-modules/gostprov.so
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build "build/${{ matrix.preset }}" -j"$(nproc)"
+
+      - name: Test
+        env:
+          # Where the gost-engine step installed the GOST provider.
+          OPENSSL_MODULES: /usr/lib/x86_64-linux-gnu/ossl-modules
+        run: ctest --test-dir "build/${{ matrix.preset }}" -j"$(nproc)" --output-on-failure
