@@ -11,9 +11,11 @@ on:
 # OpenSSL >= 3.4).
 #
 # gost-engine (the GOST provider) is not in the distro packages, so it is
-# built from the upstream tarball - the same version Gentoo ships
+# cloned from upstream at the v3.0.5 tag - the same version Gentoo ships
 # (dev-libs/gost-engine 3.0.5) with the same flags its ebuild uses
-# (provider only, no ENGINE API). It is installed to /usr with an explicit
+# (provider only, no ENGINE API). The clone needs --recurse-submodules:
+# the libprov provider sources are a git submodule and the tag archives
+# do not contain submodule contents. It is installed to /usr with an explicit
 # multiarch libdir, and the Test step points OPENSSL_MODULES at it (the
 # core loads the provider with OSSL_PROVIDER_load(nullptr, "gostprov"));
 # a file check below verifies the install location.
@@ -43,7 +45,11 @@ jobs:
 
       - name: Build and install gost-engine
         run: |
-          curl -sSL https://github.com/gost-engine/engine/archive/refs/tags/v3.0.5.tar.gz | tar -xz -C /tmp
+          # A shallow clone of the tag fetches the libprov submodule at the
+          # commit the engine repo pins (the Gentoo ebuild downloads a
+          # second, commit-pinned libprov tarball for the same reason).
+          git clone --depth 1 --branch v3.0.5 --recurse-submodules \
+            https://github.com/gost-engine/engine.git /tmp/engine-3.0.5
           cmake -S /tmp/engine-3.0.5 -B /tmp/engine-build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
