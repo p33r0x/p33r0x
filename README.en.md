@@ -130,6 +130,10 @@ p33r0x-ctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
                       [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
 p33r0x-ctl connect [--identity FILE] [--password PW] [--plaintext]
                       [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
+p33r0x-ctl punch   [--identity FILE] [--password PW] [--plaintext]
+                      [--relay HOST:PORT] [--addr-echo HOST:PORT]
+                      [--attempts N] [--window MS] [--wait SEC]
+                      [--catalog-dir DIR] PEER_FINGERPRINT
 ```
 
 Identity: an encrypted container (password via `--password` or a terminal prompt)
@@ -145,6 +149,26 @@ Demo (two terminals):
 p33r0x-ctl listen --port 5555 --yes
 # terminal 2 — connect and write
 p33r0x-ctl connect --yes localhost 5555
+```
+
+Punch (hole punching through a seed node, PLAN §5.2): both sides run the same
+command with each other's fingerprint — every attempt registers the observed
+UDP address (queried through the very socket that punches), looks the peer up
+in the rendezvous relay, punches, and exchanges a message over the reliable
+UDP channel. `--attempts N` repeats the cycle and prints the success rate (the
+phase-2 acceptance statistic); the exit status is 0 when at least one attempt
+succeeded. The relay and the addr-echo server are required (`--relay`,
+`--addr-echo` — no seed is hard-coded); the fingerprint pair filters the
+punches, so there is no trust prompt. Demo (both terminals; the seed node runs
+`p33r0x-relayd` with `addr_echo.enabled: true`):
+
+```sh
+# terminal 1 — identity A (p33r0x-ctl nodeid --identity a.pem prints its fingerprint)
+p33r0x-ctl punch --identity a.pem --attempts 5 --relay seed.example.org:4202 \
+    --addr-echo seed.example.org:4204 PEER_FINGERPRINT_B
+# terminal 2 — identity B
+p33r0x-ctl punch --identity b.pem --attempts 5 --relay seed.example.org:4202 \
+    --addr-echo seed.example.org:4204 PEER_FINGERPRINT_A
 ```
 
 Russian UI: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (catalogs from the installation or

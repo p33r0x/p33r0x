@@ -19,12 +19,22 @@
 // Modes:
 //   p33r0x-ctl listen [--port N] [--bind HOST] [identity options]
 //   p33r0x-ctl connect [identity options] HOST PORT
+//   p33r0x-ctl nodeid [identity options]
+//   p33r0x-ctl punch [identity options] PEER_FINGERPRINT
 //
 // Identity: an encrypted keystore container (password via --password or an
 // interactive prompt) or a plaintext PEM (--plaintext, dev only). Created on
 // first use. Handshake v1 (mutual signatures + ECDH + HKDF-Streebog) with a
 // peer fingerprint check (TOFU prompt / --expect-fp / --yes), then a terminal
 // text chat over the encrypted session until either side disconnects.
+//
+// Punch: hole punching through a rendezvous relay and an addr-echo service
+// (PLAN §5.2, steps A-B). Both sides run the same command with each other's
+// fingerprint: every attempt registers the observed UDP address (queried
+// through the very socket that punches), looks the peer up, punches, and
+// exchanges a message over the reliable UDP channel. --attempts repeats the
+// cycle and reports the success rate (the phase-2 acceptance statistic); the
+// fingerprint pair filters the punches, so there is no trust prompt.
 //
 // All user-facing strings go through gettext()/i18n::format() (see
 // docs/I18N.en.md); msgids are English, translations in po/<lang>.po.
@@ -34,18 +44,24 @@
 #include "i18n.h"
 #include "identity/contacts.h"
 #include "identity/keystore.h"
+#include "net/addr_echo.h"
+#include "net/rendezvous.h"
 #include "net/tcp.h"
+#include "net/udp_reliable.h"
 #include "protocol/handshake.h"
 #include "protocol/session.h"
 
+#include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -53,10 +69,12 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace crypto   = p33r0x::crypto;
@@ -105,6 +123,18 @@ struct Options
     std::string expect_fp;
     /** \if RUSSIAN \brief Принять любого пира без проверки (--yes). \else \brief Accept any peer without a check (--yes). \endif */
     bool yes = false;
+    /** \if RUSSIAN \brief Отпечаток пира (позиционный аргумент, punch). \else \brief The peer fingerprint (positional argument, punch). \endif */
+    std::string peer_fp;
+    /** \if RUSSIAN \brief Адрес реле HOST:PORT (--relay; обязателен для punch). \else \brief The relay address HOST:PORT (--relay; required for punch). \endif */
+    std::string relay;
+    /** \if RUSSIAN \brief Адрес addr-echo HOST:PORT (--addr-echo; обязателен для punch). \else \brief The addr-echo address HOST:PORT (--addr-echo; required for punch). \endif */
+    std::string addr_echo;
+    /** \if RUSSIAN \brief Число попыток punch (--attempts). \else \brief The number of punch attempts (--attempts). \endif */
+    uint32_t attempts = 1;
+    /** \if RUSSIAN \brief Окно punch, мс (--window). \else \brief The punch window, ms (--window). \endif */
+    uint32_t window_ms = 3000;
+    /** \if RUSSIAN \brief Секунды ожидания регистрации пира (--wait). \else \brief Seconds to wait for the peer registration (--wait). \endif */
+    uint32_t wait_sec = 10;
 };
 
 // Read one line from stdin byte-by-byte (no std::cin buffering, so the same
@@ -451,6 +481,107 @@ uint16_t parse_port(const std::string& s)
     return static_cast<uint16_t>(v);
 }
 
+// Split "HOST:PORT" (the last colon; the port must be numeric). IPv6
+// literals are not supported (v1).
+std::pair<std::string, uint16_t> parse_host_port(const std::string& s, const char* name)
+{
+    const std::size_t colon = s.rfind(':');
+    if (colon == std::string::npos || colon == 0)
+        throw std::runtime_error(i18n::format(gettext("invalid {0}: {1} (expected HOST:PORT)"), name, s));
+    return { s.substr(0, colon), parse_port(s.substr(colon + 1)) };
+}
+
+// Parse an option value as a number in [lo, hi].
+uint32_t parse_bounded(const std::string& s, uint32_t lo, uint32_t hi, const char* name)
+{
+    unsigned long v = 0;
+    try
+    {
+        v = std::stoul(s);
+    }
+    catch (const std::exception&)
+    {
+        throw std::runtime_error(i18n::format(gettext("invalid {0}: {1}"), name, s));
+    }
+    if (v < lo || v > hi)
+        throw std::runtime_error(i18n::format(gettext("invalid {0}: {1}"), name, s));
+    return static_cast<uint32_t>(v);
+}
+
+// The textual form of a raw address (family 4/6 + up to 16 bytes); empty on
+// a failure.
+std::string addr_to_host(uint8_t family, const std::array<uint8_t, 16>& bytes)
+{
+    std::array<char, INET6_ADDRSTRLEN> buf{};
+    if (family == 4 && ::inet_ntop(AF_INET, bytes.data(), buf.data(), buf.size()) != nullptr)
+        return buf.data();
+    if (family == 6 && ::inet_ntop(AF_INET6, bytes.data(), buf.data(), buf.size()) != nullptr)
+        return buf.data();
+    return {};
+}
+
+// The PunchState name for an output line (a technical token, not translated).
+const char* punch_state_name(net::PunchState s)
+{
+    switch (s)
+    {
+        case net::PunchState::NotStarted: return "not started";
+        case net::PunchState::Pending: return "pending";
+        case net::PunchState::Punched: return "punched";
+        case net::PunchState::Failed: return "failed";
+    }
+    return "?";
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Проверить режим и его позиционные аргументы; заполнить Options.
+ *        Неизвестный режим или неверное число аргументов — ошибка.
+ * \else
+ * \brief Validate the mode and its positional arguments; fill the Options.
+ *        An unknown mode or a wrong argument count is an error.
+ * \endif
+ */
+void validate_mode(const std::vector<std::string>& pos, Options& o)
+{
+    if (pos.empty())
+        throw std::runtime_error(
+                gettext("missing mode: expected 'listen', 'connect', 'nodeid' or 'punch'"));
+
+    const std::string& mode = pos[0];
+    if (mode == "listen")
+    {
+        if (pos.size() != 1)
+            throw std::runtime_error(gettext("listen takes no positional arguments"));
+    }
+    else if (mode == "nodeid")
+    {
+        if (pos.size() != 1)
+            throw std::runtime_error(gettext("nodeid takes no positional arguments"));
+    }
+    else if (mode == "connect")
+    {
+        if (pos.size() != 3)
+            throw std::runtime_error(gettext("connect requires HOST and PORT"));
+        o.host = pos[1];
+        o.port = parse_port(pos[2]);
+    }
+    else if (mode == "punch")
+    {
+        if (pos.size() != 2)
+            throw std::runtime_error(gettext("punch requires the peer fingerprint"));
+        o.peer_fp = pos[1];
+        if (o.relay.empty() || o.addr_echo.empty())
+            throw std::runtime_error(
+                    gettext("punch requires --relay HOST:PORT and --addr-echo HOST:PORT"));
+    }
+    else
+    {
+        throw std::runtime_error(i18n::format(gettext("unknown mode: {0}"), mode));
+    }
+    o.mode = mode;
+}
+
 Options parse_args(const std::vector<std::string>& args)
 {
     Options                  o;
@@ -493,39 +624,197 @@ Options parse_args(const std::vector<std::string>& args)
         {
             o.yes = true;
         }
+        else if (a == "--relay")
+        {
+            o.relay = value("--relay");
+        }
+        else if (a == "--addr-echo")
+        {
+            o.addr_echo = value("--addr-echo");
+        }
+        else if (a == "--attempts")
+        {
+            o.attempts = parse_bounded(value("--attempts"), 1, 1000, "--attempts");
+        }
+        else if (a == "--window")
+        {
+            o.window_ms = parse_bounded(value("--window"), 200, 60000, "--window");
+        }
+        else if (a == "--wait")
+        {
+            o.wait_sec = parse_bounded(value("--wait"), 1, 300, "--wait");
+        }
         else
         {
             pos.push_back(a);
         }
     }
 
-    if (pos.empty())
-        throw std::runtime_error(gettext("missing mode: expected 'listen', 'connect' or 'nodeid'"));
-
-    const std::string& mode = pos[0];
-    if (mode == "listen")
-    {
-        if (pos.size() != 1)
-            throw std::runtime_error(gettext("listen takes no positional arguments"));
-    }
-    else if (mode == "nodeid")
-    {
-        if (pos.size() != 1)
-            throw std::runtime_error(gettext("nodeid takes no positional arguments"));
-    }
-    else if (mode == "connect")
-    {
-        if (pos.size() != 3)
-            throw std::runtime_error(gettext("connect requires HOST and PORT"));
-        o.host = pos[1];
-        o.port = parse_port(pos[2]);
-    }
-    else
-    {
-        throw std::runtime_error(i18n::format(gettext("unknown mode: {0}"), mode));
-    }
-    o.mode = mode;
+    validate_mode(pos, o);
     return o;
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Одна попытка hole punching (PLAN §5.2): новый UDP-сокет, запрос
+ *        наблюдаемого адреса через этот сокет (addr-echo), регистрация на
+ *        реле, ожидание регистрации пира, punch-окно и обмен сообщением по
+ *        надёжному каналу. Возвращает описание адреса пира; бросает
+ *        runtime_error с причиной сбоя (текст для вывода).
+ * \else
+ * \brief One hole-punching attempt (PLAN §5.2): a fresh UDP socket, an
+ *        observed-address query through that socket (addr-echo), relay
+ *        registration, waiting for the peer registration, the punch window
+ *        and a message exchange over the reliable channel. Returns the peer
+ *        address description; throws runtime_error with the failure reason
+ *        (output text).
+ * \endif
+ */
+std::string punch_attempt(net::RendezvousClient&         client,
+                          const std::array<uint8_t, 32>& own_fp,
+                          const std::array<uint8_t, 32>& peer_fp,
+                          const std::string&             echo_host,
+                          uint16_t                       echo_port,
+                          uint32_t                       window_ms,
+                          uint32_t                       wait_sec)
+{
+    // A fresh socket per attempt: a new NAT mapping and a new registration;
+    // the destructor stops the connection.
+    net::ReliableUdpConnection conn("0.0.0.0", 0);
+
+    // 1. The observed UDP address through the punching socket: the NAT
+    //    mapping this exact socket gets is what the peer must punch towards.
+    net::ObservedAddr observed;
+    if (!net::query_observed_addr_on(conn.socket(), echo_host, echo_port, 3000, observed))
+        throw std::runtime_error(
+                i18n::format(gettext("addr-echo query failed ({0}:{1})"), echo_host, echo_port));
+
+    // 2. Register the fingerprint + the observed address with the relay.
+    std::string obs_host;
+    uint16_t    obs_port = 0;
+    if (!client.register_peer(own_fp, &observed, obs_host, obs_port, 5000))
+        throw std::runtime_error(gettext("relay registration failed"));
+
+    // 3. Wait for the peer's registration (both sides race).
+    net::RendezvousInfo info;
+    uint32_t            waited_ms = 0;
+    while (waited_ms < wait_sec * 1000)
+    {
+        const std::optional<net::RendezvousInfo> got = client.request_addr(peer_fp, 1000);
+        if (got.has_value() && got->found)
+        {
+            info = *got;
+            break;
+        }
+        waited_ms += 1000;
+    }
+    if (!info.found)
+        throw std::runtime_error(i18n::format(gettext("the peer did not register within {0} s"), wait_sec));
+    if (!info.has_udp)
+        throw std::runtime_error(gettext("the peer has no UDP address registered"));
+    const std::string peer_host = addr_to_host(info.udp_family, info.udp_addr);
+    if (peer_host.empty())
+        throw std::runtime_error(gettext("the peer address did not parse"));
+    const std::string peer_desc = peer_host + ":" + std::to_string(info.udp_port);
+
+    // 4. Punch: the window thread sends punch datagrams to the peer's
+    //    observed address and answers the peer's (the fingerprint filter is
+    //    the PunchOptions pair).
+    net::PunchOptions po;
+    po.own_fp    = own_fp;
+    po.peer_fp   = peer_fp;
+    po.window_ms = window_ms;
+    conn.connect(peer_host, info.udp_port, &po);
+    const net::PunchState st = conn.wait_punched(window_ms + 2000);
+    if (st != net::PunchState::Punched)
+        throw std::runtime_error(i18n::format(gettext("punch failed: {0}"), punch_state_name(st)));
+
+    // 5. Exchange a message over the punched channel.
+    const std::vector<uint8_t> hello{ 'p', '3', '3', 'r', '0', 'x' };
+    conn.send(hello);
+    std::vector<uint8_t> got;
+    if (!conn.recv(got, 5000))
+        throw std::runtime_error(gettext("no message from the peer"));
+    return peer_desc;
+}
+
+// punch mode: hole punching through a rendezvous relay and an addr-echo
+// service (PLAN §5.2, steps A-B). Both sides run this command with each
+// other's fingerprint; --attempts repeats the cycle and reports the success
+// rate (the phase-2 acceptance statistic).
+int do_punch(Options& opt)
+{
+    const crypto::KeyPair id = load_or_create_identity(opt);
+    std::cout << i18n::format(gettext("local identity: {0}"), crypto::format_fingerprint(id.fingerprint()))
+              << "\n";
+
+    std::array<uint8_t, 32> own_fp{};
+    {
+        const std::vector<uint8_t> fp = id.fingerprint();
+        if (fp.size() != own_fp.size())
+            throw std::runtime_error(gettext("identity fingerprint has an unexpected size"));
+        std::copy(fp.begin(), fp.end(), own_fp.begin());
+    }
+    std::array<uint8_t, 32> peer_fp{};
+    if (!crypto::parse_fingerprint(opt.peer_fp, peer_fp))
+    {
+        const std::vector<uint8_t> hex = identity::hex_to_fingerprint(opt.peer_fp);
+        if (hex.size() != peer_fp.size())
+            throw std::runtime_error(i18n::format(gettext("invalid fingerprint: {0}"), opt.peer_fp));
+        std::copy(hex.begin(), hex.end(), peer_fp.begin());
+    }
+
+    const auto [relay_host, relay_port] = parse_host_port(opt.relay, "--relay");
+    const auto [echo_host, echo_port]   = parse_host_port(opt.addr_echo, "--addr-echo");
+    std::cout << i18n::format(
+            gettext("relay: {0}:{1}, addr-echo: {2}:{3}"), relay_host, relay_port, echo_host, echo_port)
+              << "\n";
+    std::cout << i18n::format(gettext("peer fingerprint: {0}"), crypto::format_fingerprint(peer_fp))
+              << "\n";
+
+    // One relay client for the whole run; every attempt re-registers the
+    // fresh observed address (the relay keys on the fingerprint).
+    net::RendezvousClient client(relay_host, relay_port);
+    for (int waited_ms = 0; !client.connected() && waited_ms < 5000; waited_ms += 50)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (!client.connected())
+        throw std::runtime_error(i18n::format(
+                gettext("cannot connect to the relay {0}:{1}"), relay_host, relay_port));
+
+    uint32_t succeeded = 0;
+    for (uint32_t attempt = 1; attempt <= opt.attempts; attempt++)
+    {
+        std::string failure;
+        std::string peer_desc;
+        try
+        {
+            peer_desc = punch_attempt(
+                    client, own_fp, peer_fp, echo_host, echo_port, opt.window_ms, opt.wait_sec);
+        }
+        catch (const std::exception& e)
+        {
+            failure = e.what();
+        }
+        if (failure.empty())
+        {
+            ++succeeded;
+            std::cout << i18n::format(gettext("attempt {0}: OK, message exchanged with {1}"), attempt, peer_desc)
+                      << "\n";
+        }
+        else
+        {
+            std::cout << i18n::format(gettext("attempt {0}: failed - {1}"), attempt, failure) << "\n";
+        }
+        if (attempt < opt.attempts)
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+
+    std::cout << i18n::format(gettext("summary: {0}/{1} attempts succeeded ({2}%)"),
+                              succeeded,
+                              opt.attempts,
+                              succeeded * 100 / opt.attempts)
+              << "\n";
+    return succeeded > 0 ? 0 : 1;
 }
 
 // Print the usage text. The literal must sit inside gettext() so that
@@ -537,6 +826,7 @@ void print_usage()
             "  p33r0x-ctl listen [options]\n"
             "  p33r0x-ctl connect [options] HOST PORT\n"
             "  p33r0x-ctl nodeid [options]\n"
+            "  p33r0x-ctl punch [options] PEER_FINGERPRINT\n"
             "  p33r0x-ctl --version\n"
             "  p33r0x-ctl --help\n"
             "\n"
@@ -548,6 +838,12 @@ void print_usage()
             "  --plaintext         use or save the identity as plaintext PEM (dev only)\n"
             "  --expect-fp FP      expected peer fingerprint (display format or hex)\n"
             "  --yes               accept any peer fingerprint without checking\n"
+            "  --relay HOST:PORT   rendezvous relay (required for punch)\n"
+            "  --addr-echo HOST:PORT  addr-echo server (required for punch)\n"
+            "  --attempts N        punch attempts, 1..1000 (default: 1)\n"
+            "  --window MS         punch window in ms, 200..60000 (default: 3000)\n"
+            "  --wait SEC          seconds to wait for the peer registration, 1..300 (default: "
+            "10)\n"
             "  --catalog-dir DIR   locale catalog directory (development runs)\n")
               << "\n";
 }
@@ -601,6 +897,8 @@ int main(int argc, char** argv)
             return do_listen(opt);
         if (opt.mode == "nodeid")
             return do_nodeid(opt);
+        if (opt.mode == "punch")
+            return do_punch(opt);
         return do_connect(opt);
     }
     catch (const std::exception& e)

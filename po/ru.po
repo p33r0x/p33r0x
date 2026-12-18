@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: p33r0x 0.1.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-18 01:02+0300\n"
+"POT-Creation-Date: 2026-12-18 12:36+0300\n"
 "PO-Revision-Date: 2026-12-13 15:40+0300\n"
 "Last-Translator: Alexey Shvetsov <alexxyum@gmail.com>\n"
 "Language-Team: Russian\n"
@@ -17,159 +17,244 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:141
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:171
 msgid "password: "
 msgstr "пароль: "
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:154
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:184
 msgid "no password given and stdin is not a terminal; use --password"
 msgstr ""
 "пароль не задан, а stdin не является терминалом; используйте --password"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:164
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:194
 msgid "identity not found, creating a new one..."
 msgstr "аккаунт не найден, создаю новый..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:171
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:201
 msgid "WARNING: saving identity UNENCRYPTED (plaintext PEM)"
 msgstr "ПРЕДУПРЕЖДЕНИЕ: аккаунт сохраняется БЕЗ шифрования (открытый PEM)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:178
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:208
 #, c++-format
 msgid "identity created: {0}"
 msgstr "аккаунт создан: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:185
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:215
 msgid ""
 "identity is encrypted; provide --password (or delete the file to recreate it)"
 msgstr ""
 "аккаунт зашифрован; укажите --password (или удалите файл, чтобы создать "
 "новый)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:205
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:235
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:749
 #, c++-format
 msgid "invalid fingerprint: {0}"
 msgstr "неверный отпечаток: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:210
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:240
 #, c++-format
 msgid "peer fingerprint mismatch: expected {0}, got {1}"
 msgstr "отпечаток собеседника не совпадает: ожидался {0}, получен {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:217
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:247
 msgid "WARNING: peer fingerprint not verified (--yes)"
 msgstr "ПРЕДУПРЕЖДЕНИЕ: отпечаток собеседника не проверен (--yes)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:222
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:252
 msgid "peer fingerprint not verified; use --expect-fp or --yes"
 msgstr "отпечаток собеседника не проверен; используйте --expect-fp или --yes"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:223
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:253
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:758
 #, c++-format
 msgid "peer fingerprint: {0}"
 msgstr "отпечаток собеседника: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:225
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:255
 msgid "trust this peer? [y/N] "
 msgstr "доверять этому собеседнику? [y/N] "
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:231
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:261
 msgid "aborted by user"
 msgstr "прервано пользователем"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:263
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:293
 #, c++-format
 msgid "peer message error: {0}"
 msgstr "ошибка сообщения от собеседника: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:268
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:298
 #, c++-format
 msgid "peer: {0}"
 msgstr "собеседник: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:270
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:300
 #, c++-format
 msgid "(unsupported message type {0}, {1} bytes)"
 msgstr "(неподдерживаемый тип сообщения {0}, {1} байт)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:278
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:308
 msgid "peer disconnected"
 msgstr "собеседник отключился"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:334
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:364
 #, c++-format
 msgid "send failed: {0}"
 msgstr "не удалось отправить: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:367
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:377
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:413
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:397
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:407
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:443
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:734
 #, c++-format
 msgid "local identity: {0}"
 msgstr "локальный аккаунт: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:369
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:399
 #, c++-format
 msgid "node_id: {0}"
 msgstr "node_id: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:381
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:411
 #, c++-format
 msgid "listening on port {0}..."
 msgstr "слушаю порт {0}..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:382
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:412
 msgid "waiting for connection..."
 msgstr "ожидание подключения..."
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:389
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:424
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:419
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:454
 msgid "malformed handshake message from peer"
 msgstr "некорректное сообщение рукопожатия от собеседника"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:391
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:421
 msgid "peer connected"
 msgstr "собеседник подключился"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:447
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:450
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:477
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:480
 #, c++-format
 msgid "invalid port: {0}"
 msgstr "неверный порт: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:464
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:490
+#, c++-format
+msgid "invalid {0}: {1} (expected HOST:PORT)"
+msgstr "недопустимо {0}: {1} (ожидается HOST:PORT)"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:504
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:507
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:70
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:75
+#, c++-format
+msgid "invalid {0}: {1}"
+msgstr "недопустимо {0}: {1}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:546
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:90
 #, c++-format
 msgid "option {0} requires a value"
 msgstr "для опции {0} требуется значение"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:503
-msgid "missing mode: expected 'listen', 'connect' or 'nodeid'"
-msgstr "не задан режим: ожидается 'listen', 'connect' или 'nodeid'"
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:606
+msgid "missing mode: expected 'listen', 'connect', 'nodeid' or 'punch'"
+msgstr "не задан режим: ожидается 'listen', 'connect', 'nodeid' или 'punch'"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:509
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:612
 msgid "listen takes no positional arguments"
 msgstr "режим listen не принимает позиционных аргументов"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:514
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:617
 msgid "nodeid takes no positional arguments"
 msgstr "режим nodeid не принимает позиционных аргументов"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:519
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:622
 msgid "connect requires HOST and PORT"
 msgstr "режим connect требует HOST и PORT"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:525
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:629
+msgid "punch requires the peer fingerprint"
+msgstr "режим punch требует отпечаток собеседника"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:633
+msgid "punch requires --relay HOST:PORT and --addr-echo HOST:PORT"
+msgstr "режим punch требует --relay HOST:PORT и --addr-echo HOST:PORT"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:637
 #, c++-format
 msgid "unknown mode: {0}"
 msgstr "неизвестный режим: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:536
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:676
+#, c++-format
+msgid "addr-echo query failed ({0}:{1})"
+msgstr "запрос addr-echo не удался ({0}:{1})"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:682
+msgid "relay registration failed"
+msgstr "регистрация на реле не удалась"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:698
+#, c++-format
+msgid "the peer did not register within {0} s"
+msgstr "собеседник не зарегистрировался в течение {0} с"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:700
+msgid "the peer has no UDP address registered"
+msgstr "у собеседника нет зарегистрированного UDP-адреса"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:703
+msgid "the peer address did not parse"
+msgstr "не удалось разобрать адрес собеседника"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:716
+#, c++-format
+msgid "punch failed: {0}"
+msgstr "punch не удался: {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:723
+msgid "no message from the peer"
+msgstr "сообщения от собеседника не получено"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:741
+msgid "identity fingerprint has an unexpected size"
+msgstr "неожиданный размер отпечатка аккаунта"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:756
+#, c++-format
+msgid "relay: {0}:{1}, addr-echo: {2}:{3}"
+msgstr "реле: {0}:{1}, addr-echo: {2}:{3}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:768
+#, c++-format
+msgid "cannot connect to the relay {0}:{1}"
+msgstr "не удалось подключиться к реле {0}:{1}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:787
+#, c++-format
+msgid "attempt {0}: OK, message exchanged with {1}"
+msgstr "попытка {0}: OK, сообщение обменено с {1}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:792
+#, c++-format
+msgid "attempt {0}: failed - {1}"
+msgstr "попытка {0}: сбой - {1}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:798
+#, c++-format
+msgid "summary: {0}/{1} attempts succeeded ({2}%)"
+msgstr "итого: {0}/{1} попыток удалось ({2}%)"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:811
 msgid ""
 "Usage:\n"
 "  p33r0x-ctl listen [options]\n"
 "  p33r0x-ctl connect [options] HOST PORT\n"
 "  p33r0x-ctl nodeid [options]\n"
+"  p33r0x-ctl punch [options] PEER_FINGERPRINT\n"
 "  p33r0x-ctl --version\n"
 "  p33r0x-ctl --help\n"
 "\n"
@@ -181,12 +266,19 @@ msgid ""
 "  --plaintext         use or save the identity as plaintext PEM (dev only)\n"
 "  --expect-fp FP      expected peer fingerprint (display format or hex)\n"
 "  --yes               accept any peer fingerprint without checking\n"
+"  --relay HOST:PORT   rendezvous relay (required for punch)\n"
+"  --addr-echo HOST:PORT  addr-echo server (required for punch)\n"
+"  --attempts N        punch attempts, 1..1000 (default: 1)\n"
+"  --window MS         punch window in ms, 200..60000 (default: 3000)\n"
+"  --wait SEC          seconds to wait for the peer registration, 1..300 "
+"(default: 10)\n"
 "  --catalog-dir DIR   locale catalog directory (development runs)\n"
 msgstr ""
 "Использование:\n"
 "  p33r0x-ctl listen [опции]\n"
 "  p33r0x-ctl connect [опции] HOST PORT\n"
 "  p33r0x-ctl nodeid [опции]\n"
+"  p33r0x-ctl punch [опции] PEER_FINGERPRINT\n"
 "  p33r0x-ctl --version\n"
 "  p33r0x-ctl --help\n"
 "\n"
@@ -201,50 +293,58 @@ msgstr ""
 "  --expect-fp FP      ожидаемый отпечаток собеседника (в виде отображения "
 "или hex)\n"
 "  --yes               принимать любого собеседника без проверки отпечатка\n"
+"  --relay HOST:PORT   реле rendezvous (обязательно для punch)\n"
+"  --addr-echo HOST:PORT  сервер addr-echo (обязательно для punch)\n"
+"  --attempts N        число попыток punch, 1..1000 (по умолчанию: 1)\n"
+"  --window MS         окно punch в мс, 200..60000 (по умолчанию: 3000)\n"
+"  --wait SEC          секунды ожидания регистрации собеседника, 1..300 "
+"(по умолчанию: 10)\n"
 "  --catalog-dir DIR   каталог каталогов локализации (для запусков из дерева "
 "сборки)\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:582
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:864
 #, c++-format
 msgid "p33r0x-ctl {0}"
 msgstr "p33r0x-ctl {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:608
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:583
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:653
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/ctl.cpp:892
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:944
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:1046
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:184
 #, c++-format
 msgid "error: {0}"
 msgstr "ошибка: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:249
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:257
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:312
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:320
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:361
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:368
 #, c++-format
 msgid "invalid {0} in config {1}"
 msgstr "недопустимо {0} в конфиге {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:289
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:422
 #, c++-format
 msgid "bootstrap entry needs node_id, host, port (config {0})"
 msgstr "запись bootstrap требует node_id, host, port (конфиг {0})"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:295
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:428
 #, c++-format
 msgid "invalid node_id in bootstrap entry (config {0})"
 msgstr "недопустимый node_id в записи bootstrap (конфиг {0})"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:329
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:341
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:462
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:475
 #, c++-format
 msgid "cannot load config {0}: {1}"
 msgstr "не удалось загрузить конфиг {0}: {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:437
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:677
 #, c++-format
 msgid "cannot read identity password file: {0}"
 msgstr "не удалось прочитать файл с паролем аккаунта: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:447
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:687
 #, c++-format
 msgid ""
 "identity is encrypted but no password is set (set {0} via EnvironmentFile or "
@@ -253,12 +353,12 @@ msgstr ""
 "аккаунт зашифрован, но пароль не задан (установите {0} через EnvironmentFile "
 "или identity.password_file)"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:470
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:710
 #, c++-format
 msgid "identity file not found: {0}"
 msgstr "файл аккаунта не найден: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:520
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:869
 #, c++-format
 msgid ""
 "Usage:\n"
@@ -283,20 +383,14 @@ msgstr ""
 "  --catalog-dir DIR     каталог каталогов локализации (для запусков из "
 "дерева сборки)\n"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:570
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:894
 #, c++-format
 msgid "p33r0x-relayd {0}"
 msgstr "p33r0x-relayd {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:583
+#: /home/alexxy/Develop/p33r0x/p33r0x/cli/relayd.cpp:944
 msgid "relayd takes no positional arguments"
 msgstr "relayd не принимает позиционных аргументов"
-
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:70
-#: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:75
-#, c++-format
-msgid "invalid {0}: {1}"
-msgstr "недопустимо {0}: {1}"
 
 #: /home/alexxy/Develop/p33r0x/p33r0x/cli/seedgen.cpp:98
 #, c++-format
@@ -476,44 +570,44 @@ msgstr "keystore: неизвестный kdf_id в контейнере: {0}"
 msgid "keystore: invalid iteration count: {0}"
 msgstr "keystore: недопустимое число итераций: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:127
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:128
 msgid "connection closed by peer"
 msgstr "соединение закрыто удалённой стороной"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:133
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:134
 msgid "receive timeout"
 msgstr "таймаут приёма"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:148
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:246
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:149
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:275
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/net/udp.cpp:141
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/net/udp.cpp:195
 #, c++-format
 msgid "cannot resolve address: {0}"
 msgstr "не удалось разрешить адрес: {0}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:165
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:166
 #, c++-format
 msgid "cannot connect to {0}: {1}"
 msgstr "не удалось подключиться к {0}: {1}"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:205
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:234
 msgid "send_frame: socket closed"
 msgstr "send_frame: сокет закрыт"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:207
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:236
 msgid "frame too large"
 msgstr "фрейм слишком большой"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:222
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:251
 msgid "recv_frame: socket closed"
 msgstr "recv_frame: сокет закрыт"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:228
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:257
 msgid "received frame too large"
 msgstr "получен слишком большой фрейм"
 
-#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:274
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/net/tcp.cpp:303
 #, c++-format
 msgid "cannot listen on {0}: {1}"
 msgstr "не удалось слушать {0}: {1}"

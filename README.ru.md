@@ -131,6 +131,10 @@ p33r0x-ctl listen  [--identity FILE] [--port N] [--bind HOST] [--password PW]
                       [--plaintext] [--expect-fp FP] [--yes] [--catalog-dir DIR]
 p33r0x-ctl connect [--identity FILE] [--password PW] [--plaintext]
                       [--expect-fp FP] [--yes] [--catalog-dir DIR] HOST PORT
+p33r0x-ctl punch   [--identity FILE] [--password PW] [--plaintext]
+                      [--relay HOST:PORT] [--addr-echo HOST:PORT]
+                      [--attempts N] [--window MS] [--wait SEC]
+                      [--catalog-dir DIR] PEER_FINGERPRINT
 ```
 
 Аккаунт: зашифрованный контейнер (пароль через `--password` или запрос в
@@ -146,6 +150,26 @@ p33r0x-ctl connect [--identity FILE] [--password PW] [--plaintext]
 p33r0x-ctl listen --port 5555 --yes
 # терминал 2 — подключиться и писать
 p33r0x-ctl connect --yes localhost 5555
+```
+
+Punch (hole punching через seed-узел, PLAN §5.2): обе стороны запускают одну и
+ту же команду с отпечатком друг друга — каждая попытка регистрирует
+наблюдаемый UDP-адрес (запрошенный через тот самый сокет, которым делается
+пробой), находит собеседника в реле rendezvous, выполняет пробой и обменивается
+сообщением по надёжному UDP-каналу. `--attempts N` повторяет цикл и печатает
+долю успешных попыток (статистика приёмки фазы 2); код возврата 0, если
+удалась хотя бы одна попытка. Реле и сервер addr-echo обязательны (`--relay`,
+`--addr-echo` — seed нигде не захардкожен); пробой фильтруется парой
+отпечатков, поэтому запросов доверия нет. Демонстрация (оба терминала; на
+seed-узле запущен `p33r0x-relayd` с `addr_echo.enabled: true`):
+
+```sh
+# терминал 1 — аккаунт A (p33r0x-ctl nodeid --identity a.pem печатает его отпечаток)
+p33r0x-ctl punch --identity a.pem --attempts 5 --relay seed.example.org:4202 \
+    --addr-echo seed.example.org:4204 PEER_FINGERPRINT_B
+# терминал 2 — аккаунт B
+p33r0x-ctl punch --identity b.pem --attempts 5 --relay seed.example.org:4202 \
+    --addr-echo seed.example.org:4204 PEER_FINGERPRINT_A
 ```
 
 Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (каталоги из установки либо

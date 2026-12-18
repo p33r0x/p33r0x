@@ -775,6 +775,20 @@ public:
 
     /**
      * \if RUSSIAN
+     * \brief Локальный UDP-сокет соединения (только чтение): например, чтобы
+     *        запросить наблюдаемый адрес (addr-echo) через тот же сокет, с
+     *        которого идут punch-датаграммы — NAT-отображение должно
+     *        совпадать.
+     * \else
+     * \brief The connection's local UDP socket (read-only): e.g. to query
+     *        the observed address (addr-echo) through the same socket the
+     *        punch datagrams travel on — the NAT mapping must match.
+     * \endif
+     */
+    const UdpSocket& socket() const { return socket_; }
+
+    /**
+     * \if RUSSIAN
      * \brief Фактический локальный порт (port=0 при привязке -> эфемерный).
      * \else
      * \brief The actual local port (port=0 at bind -> ephemeral).
