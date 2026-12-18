@@ -15,13 +15,18 @@ PROJECT_BRIEF        = "P2P e2e-encrypted messenger with GOST crypto"
 
 # Document the core/ library (public API). Tests are not included.
 INPUT                = @PROJECT_SOURCE_DIR@/core
-# Headers only: the project documents its API in the headers (.cpp files
-# carry plain comments). With EXTRACT_ALL=NO doxygen drops the
-# undocumented .cpp files from the output but still links to them from
-# the .h pages - dead links; restricting FILE_PATTERNS to *.h removes
-# them (verified on doxygen 1.18).
-FILE_PATTERNS        = *.h
+# Headers plus the markdown main page: the project documents its API in the
+# headers (.cpp files carry plain comments). With EXTRACT_ALL=NO doxygen drops
+# the undocumented .cpp files from the output but still links to them from the
+# .h pages - dead links; restricting FILE_PATTERNS to *.h removes them
+# (verified on doxygen 1.18). *.md is added so the main page (below) counts as
+# an input file.
+FILE_PATTERNS        = *.h *.md
 RECURSIVE            = YES
+
+# The main page (index.html) is this markdown file (bilingual via the
+# \if RUSSIAN block). Without it doxygen leaves index.html empty.
+USE_MDFILE_AS_MAINPAGE = @P33R0X_DOC_MAINPAGE@
 
 OUTPUT_DIRECTORY     = @CMAKE_BINARY_DIR@/docs/@P33R0X_DOX_DIR@
 GENERATE_HTML        = YES
