@@ -152,3 +152,11 @@ if(P33R0X_NLS)
       P33R0X_TEST_PO_DIR="${CMAKE_BINARY_DIR}/po")
 endif()
 gtest_discover_tests(test_i18n)
+
+# Logging facade (log.h/log.cpp): silent by default, handler capture,
+# level filtering. Pure logic, no sinks involved.
+add_executable(test_log common/test_log.cpp)
+target_link_libraries(test_log PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_log PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_log)

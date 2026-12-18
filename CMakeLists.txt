@@ -83,6 +83,9 @@ option(P33R0X_BUILD_TESTS "Build p33r0x tests" ON)
 find_package(OpenSSL REQUIRED)
 # yaml-cpp parses the bootstrap config (YAML); available as dev-libs/yaml-cpp.
 find_package(yaml-cpp REQUIRED)
+# spdlog backs the relayd daemon's logging (console/syslog/file sinks);
+# available as dev-libs/spdlog.
+find_package(spdlog REQUIRED)
 
 # ---------------------------------------------------------------------------
 # NLS (gettext localization). When the tools and libintl are available,

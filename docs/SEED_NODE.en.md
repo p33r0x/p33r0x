@@ -100,11 +100,27 @@ addr_echo:
   enabled: true          # the addr-echo role
   host: "0.0.0.0"
   port: 4204             # UDP
+
+logging:
+  level: info            # trace|debug|info|warn|error|critical|off
+  sink: console          # console (stdout; under systemd — the journal)
+                         # | syslog (tagged p33r0x-relayd) | both
+  # file: ""             # optional: rotating log file
+  # file_size_mb: 10     # per-file size before rotation, MB
+  # file_count: 5        # rotated files to keep
 ```
 
 When updating an existing `/etc/p33r0x/relayd.yaml` (from a previous install),
 add the `identity:`, `dht:`, `addr_echo:` sections — portage does not overwrite
 the config by itself.
+
+**Logging.** The daemon writes operational telemetry (incoming connections,
+DHT table maintenance, replication) through spdlog. The console sink is
+stdout — under systemd that is the journal. `sink: syslog` sends through
+syslog() tagged `p33r0x-relayd` (also the journal); `both` enables the two
+together. The optional `file:` is a rotating log file. Messages are
+plain-English telemetry (not translated); level `debug` adds the per-request
+detail (DHT RPCs, addr-echo queries).
 
 ## 4. Autostart
 

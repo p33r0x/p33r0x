@@ -17,11 +17,13 @@
 #include "net/addr_echo.h"
 
 #include "crypto/gost.h" // random_bytes (the transaction id)
+#include "log.h"
 
 #include <arpa/inet.h> // inet_pton, inet_ntop
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <utility>
 
 namespace p33r0x::net
@@ -135,10 +137,9 @@ bool query_observed_addr_on(const UdpSocket&   sock,
     if (get_u64_le(data, 0) != get_u64_le(txid, 0))
         return false; // txid mismatch: a forged answer
     ObservedAddr parsed{};
-    if (!decode_observed_addr(
-            std::span<const uint8_t>(data.data() + kAddrEchoTxIdSize,
-                                     data.size() - kAddrEchoTxIdSize),
-            parsed))
+    if (!decode_observed_addr(std::span<const uint8_t>(data.data() + kAddrEchoTxIdSize,
+                                                       data.size() - kAddrEchoTxIdSize),
+                              parsed))
         return false; // malformed address part
     // The answer carries OUR observed address (what the server saw); make it
     // textual so the caller can use it with send_to().
@@ -221,6 +222,10 @@ void AddrEchoServer::run()
         if (!parse_host_to_bytes(host, family, addr))
             continue; // unparsable source: ignore
         echoes_.fetch_add(1);
+        // Operational telemetry (plain English): a query about to be answered
+        // (Debug — the volume can be high under load).
+        if (log::enabled(log::Level::Debug))
+            log::debug(std::format("addr-echo: query from {}:{}", host, port));
         ObservedAddr observed{};
         observed.family = family;
         observed.addr   = addr;

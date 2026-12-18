@@ -52,12 +52,17 @@
 #include "dht/transport.h"
 #include "i18n.h"
 #include "identity/keystore.h"
+#include "log.h"
 #include "net/addr_echo.h"
 #include "net/dht_transport.h"
 #include "net/peer_addr.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
 
+#include <spdlog/sinks/rotating_file_sink.h>
+#include <spdlog/sinks/stdout_sinks.h>
+#include <spdlog/sinks/syslog_sink.h>
+#include <spdlog/spdlog.h>
 #include <yaml-cpp/yaml.h>
 
 #include <array>
@@ -66,9 +71,11 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -81,6 +88,7 @@ namespace dht      = p33r0x::dht;
 namespace identity = p33r0x::identity;
 namespace net      = p33r0x::net;
 namespace i18n     = p33r0x::i18n;
+namespace logging  = p33r0x::log;
 
 #ifndef P33R0X_VERSION
 #    define P33R0X_VERSION "0.0.0" // NOLINT(cppcoreguidelines-macro-usage)
@@ -219,6 +227,37 @@ struct AddrEchoConfig
 
 /**
  * \if RUSSIAN
+ * \brief Настройки журналирования демона: уровень, стоки вывода, файл.
+ * \else
+ * \brief The daemon's logging settings: level, output sinks, file.
+ * \endif
+ */
+struct LoggingConfig
+{
+    /**
+     * \if RUSSIAN \brief Минимальный уровень важности (trace..off). \else \brief The minimum severity (trace..off). \endif
+     */
+    std::string level = "info";
+    /**
+     * \if RUSSIAN \brief Стоки вывода: console (stdout), syslog или both. \else \brief The output sinks: console (stdout), syslog or both. \endif
+     */
+    std::string sink = "console";
+    /**
+     * \if RUSSIAN \brief Путь ротируемого файла логов (пусто — выключен). \else \brief The rotating log file path (empty — off). \endif
+     */
+    std::string file;
+    /**
+     * \if RUSSIAN \brief Размер файла до ротации, МБ. \else \brief The file size before rotation, MB. \endif
+     */
+    std::size_t file_size_mb = 10;
+    /**
+     * \if RUSSIAN \brief Число хранимых ротаций. \else \brief The number of rotated files kept. \endif
+     */
+    std::size_t file_count = 5;
+};
+
+/**
+ * \if RUSSIAN
  * \brief Параметры демона (из YAML-конфига).
  * \else
  * \brief The daemon parameters (from the YAML config).
@@ -254,6 +293,10 @@ struct RelaydConfig
      * \if RUSSIAN \brief Роль addr-echo. \else \brief The addr-echo role. \endif
      */
     AddrEchoConfig addr_echo;
+    /**
+     * \if RUSSIAN \brief Журналирование. \else \brief Logging. \endif
+     */
+    LoggingConfig logging;
 };
 
 // Read a YAML scalar as T; a wrong type is a config error.
@@ -276,6 +319,76 @@ uint64_t require_range(uint64_t v, uint64_t lo, uint64_t hi, const std::string& 
     if (v < lo || v > hi)
         throw std::runtime_error(i18n::format(gettext("invalid {0} in config {1}"), field, path));
     return v;
+}
+
+// Parse a logging level name (lowercase) to a core level; nullopt = unknown.
+std::optional<logging::Level> parse_log_level(const std::string& s)
+{
+    if (s == "trace")
+        return logging::Level::Trace;
+    if (s == "debug")
+        return logging::Level::Debug;
+    if (s == "info")
+        return logging::Level::Info;
+    if (s == "warn")
+        return logging::Level::Warn;
+    if (s == "error")
+        return logging::Level::Error;
+    if (s == "critical")
+        return logging::Level::Critical;
+    if (s == "off")
+        return logging::Level::Off;
+    return std::nullopt;
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Разобрать секцию `logging:` YAML-конфига. Все ключи необязательны;
+ *        неверный уровень или сток — ошибка конфига (демон падает явно).
+ * \else
+ * \brief Parse the `logging:` section of the YAML config. All keys are
+ *        optional; a wrong level or sink is a config error (the daemon
+ *        fails loudly).
+ * \endif
+ */
+void parse_logging(const YAML::Node& logging, LoggingConfig& out, const std::string& path)
+{
+    if (logging["level"])
+    {
+        out.level = yaml_as<std::string>(logging["level"], "logging.level", path);
+        if (!parse_log_level(out.level))
+            throw std::runtime_error(
+                    i18n::format(gettext("invalid {0} in config {1}"), "logging.level", path));
+    }
+    if (logging["sink"])
+    {
+        out.sink = yaml_as<std::string>(logging["sink"], "logging.sink", path);
+        if (out.sink != "console" && out.sink != "syslog" && out.sink != "both")
+            throw std::runtime_error(
+                    i18n::format(gettext("invalid {0} in config {1}"), "logging.sink", path));
+    }
+    if (logging["file"])
+        out.file = yaml_as<std::string>(logging["file"], "logging.file", path);
+    if (logging["file_size_mb"])
+    {
+        const uint64_t mb =
+                require_range(yaml_as<uint64_t>(logging["file_size_mb"], "logging.file_size_mb", path),
+                              1,
+                              1024,
+                              "logging.file_size_mb",
+                              path);
+        out.file_size_mb = static_cast<std::size_t>(mb);
+    }
+    if (logging["file_count"])
+    {
+        const uint64_t n =
+                require_range(yaml_as<uint64_t>(logging["file_count"], "logging.file_count", path),
+                              1,
+                              100,
+                              "logging.file_count",
+                              path);
+        out.file_count = static_cast<std::size_t>(n);
+    }
 }
 
 // The default config path (the sysconfdir baked in at build time).
@@ -348,7 +461,8 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
             throw std::runtime_error(
                     i18n::format(gettext("cannot load config {0}: {1}"), path, "file not found"));
         }
-        std::cout << "no config at " << path << ", using defaults\n";
+        // main() reports the missing file through the logger (after the
+        // logging setup), so load_config stays silent about it.
         return cfg;
     }
     YAML::Node root;
@@ -455,7 +569,90 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
                 yaml_as<uint64_t>(echo["port"], "addr_echo.port", path), 0, 65535, "addr_echo.port", path);
         cfg.addr_echo.port = static_cast<uint16_t>(port);
     }
+
+    parse_logging(root["logging"], cfg.logging, path);
     return cfg;
+}
+
+// Map a core log level to its spdlog counterpart.
+spdlog::level::level_enum spdlog_level(logging::Level l)
+{
+    switch (l)
+    {
+        case logging::Level::Off: return spdlog::level::off;
+        case logging::Level::Trace: return spdlog::level::trace;
+        case logging::Level::Debug: return spdlog::level::debug;
+        case logging::Level::Info: return spdlog::level::info;
+        case logging::Level::Warn: return spdlog::level::warn;
+        case logging::Level::Error: return spdlog::level::err;
+        case logging::Level::Critical: return spdlog::level::critical;
+    }
+    return spdlog::level::off; // unreachable: the switch is exhaustive
+}
+
+/**
+ * \if RUSSIAN
+ * \brief Настроить журналирование демона: собрать стоки spdlog по конфигу
+ *        (консоль stdout, syslog и/или опциональный ротируемый файл),
+ *        установить порог ядра и обработчик, перенаправляющий сообщения
+ *        p33r0x::log в логгеры. Бросает spdlog_ex, если файл не открывается.
+ * \else
+ * \brief Set up the daemon's logging: build the spdlog sinks from the config
+ *        (console stdout, syslog and/or an optional rotating file), set the
+ *        core threshold and install the handler that forwards p33r0x::log
+ *        messages to the loggers. Throws spdlog_ex when the file cannot be
+ *        opened.
+ * \endif
+ */
+void init_logging(const LoggingConfig& lc)
+{
+    // The level/sink strings are validated by load_config; the fallback is
+    // defensive only.
+    const logging::Level core_level = parse_log_level(lc.level).value_or(logging::Level::Info);
+    const spdlog::level::level_enum              spd_level = spdlog_level(core_level);
+    std::vector<std::shared_ptr<spdlog::logger>> loggers;
+
+    const bool                    use_console = (lc.sink == "console" || lc.sink == "both");
+    const bool                    use_syslog  = (lc.sink == "syslog" || lc.sink == "both");
+    std::vector<spdlog::sink_ptr> sinks;
+    if (use_console)
+        sinks.push_back(std::make_shared<spdlog::sinks::stdout_sink_mt>());
+    if (use_syslog)
+        sinks.push_back(std::make_shared<spdlog::sinks::syslog_sink_mt>("p33r0x-relayd", 0, LOG_USER, false));
+    if (!sinks.empty())
+    {
+        // Console pattern: the message as-is — under systemd the journal adds
+        // the timestamp and the unit identity.
+        std::vector<spdlog::sink_ptr> console_sinks = std::move(sinks);
+        auto                          logger =
+                std::make_shared<spdlog::logger>("relayd", console_sinks.begin(), console_sinks.end());
+        logger->set_pattern("%v");
+        logger->set_level(spd_level);
+        logger->flush_on(spdlog::level::trace); // the journal sees every line at once
+        loggers.push_back(std::move(logger));
+    }
+    if (!lc.file.empty())
+    {
+        // File pattern: timestamp + level (a plain file has no journal metadata).
+        std::vector<spdlog::sink_ptr> file_sinks;
+        file_sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+                lc.file, lc.file_size_mb * 1024 * 1024, lc.file_count));
+        auto logger =
+                std::make_shared<spdlog::logger>("relayd-file", file_sinks.begin(), file_sinks.end());
+        logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e %z] [%l] %v");
+        logger->set_level(spd_level);
+        logger->flush_on(spdlog::level::trace);
+        loggers.push_back(std::move(logger));
+    }
+
+    logging::set_level(core_level);
+    logging::set_handler(
+            [loggers](logging::Level l, const std::string& msg)
+            {
+                const spdlog::level::level_enum sl = spdlog_level(l);
+                for (const std::shared_ptr<spdlog::logger>& logger : loggers)
+                    logger->log(sl, "{}", msg);
+            });
 }
 
 /**
@@ -613,16 +810,30 @@ void dht_maintenance_loop(const DhtMaintParams& p)
             if (!p.advertise_host.empty() && now >= next_publish)
             {
                 const uint16_t port = p.advertise_port != 0 ? p.advertise_port : p.dht_port;
-                static_cast<void>(publish_seed_address(*p.node, *p.identity, p.advertise_host, port, now));
+                if (publish_seed_address(*p.node, *p.identity, p.advertise_host, port, now))
+                {
+                    // Operational telemetry (plain English): the seed's own
+                    // addr record is live in the DHT again.
+                    if (logging::enabled(logging::Level::Debug))
+                        logging::debug(std::format(
+                                "dht: published own addr record {}:{}", p.advertise_host, port));
+                }
+                else
+                {
+                    logging::warn(std::format(
+                            "dht: cannot publish addr record: bad advertise_host {}", p.advertise_host));
+                }
                 next_publish = now + net::kPeerAddrRefreshMs;
             }
             p.node->replicate_stored();
         }
-        catch (const std::exception&) // NOLINT(bugprone-empty-catch)
+        catch (const std::exception& e)
         {
             // Transient network/transport error (a flaky peer, a timeout): skip
             // this cycle; the next one retries. The daemon must not die on a
             // maintenance error, so it is deliberately not re-thrown.
+            if (logging::enabled(logging::Level::Debug))
+                logging::debug(std::format("dht: maintenance cycle error: {}", e.what()));
         }
         // Wait out the interval in small increments so shutdown stays prompt.
         for (uint32_t elapsed = 0; elapsed < p.interval_ms && !g_stop.load(); elapsed += kPollMs)
@@ -668,6 +879,30 @@ void print_usage(const std::string& config_path)
               << "\n";
 }
 
+// The listen host for a log line: an empty host means "all interfaces".
+const char* display_host(const std::string& host)
+{ return host.empty() ? "0.0.0.0" : host.c_str(); }
+
+// Handle --version/--help: print the answer and report "exit now" (the
+// process ends with code 0). config_path is the explicit one or the default.
+bool handle_version_help(const std::vector<std::string>& rest, const std::string& config_path)
+{
+    for (const std::string& a : rest)
+    {
+        if (a == "--version" || a == "-V")
+        {
+            std::cout << i18n::format(gettext("p33r0x-relayd {0}"), P33R0X_VERSION) << "\n";
+            return true;
+        }
+        if (a == "--help" || a == "-h")
+        {
+            print_usage(config_path);
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -701,20 +936,8 @@ int main(int argc, char** argv)
     if (config_path.empty())
         config_path = default_config_path();
 
-    for (const std::string& a : rest)
-    {
-        if (a == "--version" || a == "-V")
-        {
-            std::cout << i18n::format(gettext("p33r0x-relayd {0}"), P33R0X_VERSION) << "\n";
-            return 0;
-        }
-        if (a == "--help" || a == "-h")
-        {
-            // config_path is already the explicit one or the default.
-            print_usage(config_path);
-            return 0;
-        }
-    }
+    if (handle_version_help(rest, config_path))
+        return 0;
     if (!rest.empty())
     {
         print_usage(config_path);
@@ -723,9 +946,18 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    // The logger is up: fatal errors go through it (the configured sinks).
+    bool logging_active = false;
     try
     {
-        const RelaydConfig cfg = load_config(config_path, explicit_config);
+        // The missing-default-config warning goes through the logger, so it is
+        // reported after the logging setup (load_config stays silent about it).
+        const bool         config_missing = !std::filesystem::exists(config_path);
+        const RelaydConfig cfg            = load_config(config_path, explicit_config);
+        init_logging(cfg.logging);
+        logging_active = true;
+        if (config_missing)
+            logging::warn(std::format("no config at {}, using defaults", config_path));
 
         // DHT node role FIRST (optional): a bad identity or a missing/wrong password
         // must fail before any port is bound, so the daemon never half-starts.
@@ -750,10 +982,14 @@ int main(int argc, char** argv)
             const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);
             net::TcpListener  listener = net::TcpListener::listen_on(cfg.dht.host, cfg.dht.port);
             dht_server = std::make_unique<net::DhtTcpServer>(*dht_node, std::move(listener), cfg.dht.host);
-            std::cout << "p33r0x-relayd dht on " << (cfg.dht.host.empty() ? "0.0.0.0" : cfg.dht.host)
-                      << ":" << dht_server->port() << " node_id " << node_id.to_hex()
-                      << " contacts " << joined << " refresh_ms " << cfg.dht.refresh_interval_ms
-                      << advertise_log_suffix(cfg.dht.advertise_host) << "\n";
+            logging::info(
+                    std::format("p33r0x-relayd dht on {}:{} node_id {} contacts {} refresh_ms {}{}",
+                                display_host(cfg.dht.host),
+                                dht_server->port(),
+                                node_id.to_hex(),
+                                joined,
+                                cfg.dht.refresh_interval_ms,
+                                advertise_log_suffix(cfg.dht.advertise_host)));
         }
 
         // Rendezvous relay (always on).
@@ -762,17 +998,19 @@ int main(int argc, char** argv)
         sopts.io_timeout_ms   = cfg.io_timeout_ms;
         net::RendezvousServer server(cfg.host, cfg.port, sopts);
         // Operational telemetry: plain English (not a user-facing UI string).
-        std::cout << "p33r0x-relayd " << P33R0X_VERSION << " rendezvous on "
-                  << (cfg.host.empty() ? "0.0.0.0" : cfg.host) << ":" << server.port() << "\n";
+        logging::info(std::format("p33r0x-relayd {} rendezvous on {}:{}",
+                                  P33R0X_VERSION,
+                                  display_host(cfg.host),
+                                  server.port()));
 
         // addr-echo role (optional; UDP). The destructor stops the background thread.
         std::unique_ptr<net::AddrEchoServer> addr_echo;
         if (cfg.addr_echo.enabled)
         {
             addr_echo = std::make_unique<net::AddrEchoServer>(cfg.addr_echo.host, cfg.addr_echo.port);
-            std::cout << "p33r0x-relayd addr-echo (udp) on "
-                      << (cfg.addr_echo.host.empty() ? "0.0.0.0" : cfg.addr_echo.host) << ":"
-                      << addr_echo->port() << "\n";
+            logging::info(std::format("p33r0x-relayd addr-echo (udp) on {}:{}",
+                                      display_host(cfg.addr_echo.host),
+                                      addr_echo->port()));
         }
 
         // All fallible construction is done; start the DHT threads.
@@ -800,12 +1038,16 @@ int main(int argc, char** argv)
             dht_maint_thread.join();
         addr_echo.reset();
         server.stop();
-        std::cout << "stopped\n";
+        logging::info("stopped");
         return 0;
     }
     catch (const std::exception& e)
     {
-        std::cerr << i18n::format(gettext("error: {0}"), e.what()) << "\n";
+        const std::string msg = i18n::format(gettext("error: {0}"), e.what());
+        if (logging_active)
+            logging::error(msg); // through the configured sinks (the journal sees it)
+        else
+            std::cerr << msg << "\n"; // the logger is not up yet
         return 1;
     }
 }

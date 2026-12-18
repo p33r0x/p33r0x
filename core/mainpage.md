@@ -20,6 +20,8 @@ yaml-cpp и sqlite.
   владельцем записи, store/lookup с репликацией.
 - **bootstrap** — цепочка обнаружения: конфиг, DNS-seed, IRC, mDNS.
 - **i18n** — локализация gettext.
+- **log** — фасад операционной телеметрии: уровни, обработчик, порог
+  (ядро молчит без обработчика; стоки ставит приложение).
 
 Начало — [список классов](annotated.html) или [список файлов](files.html).
 \else
@@ -43,6 +45,9 @@ and sqlite.
   store/lookup with replication.
 - **bootstrap** — the discovery chain: config, DNS seed, IRC, mDNS.
 - **i18n** — gettext localization.
+- **log** — the operational-telemetry facade: levels, handler, threshold
+  (the core stays silent without a handler; the application installs the
+  sinks).
 
 Start from the [class list](annotated.html) or the [file list](files.html).
 \endif

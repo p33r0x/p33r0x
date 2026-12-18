@@ -43,7 +43,10 @@ install(TARGETS p33r0x-seedgen RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # Rendezvous relay daemon (PLAN 5.2 step B): peers register their identity
 # fingerprint + observed UDP address and exchange addresses on request.
 add_executable(p33r0x-relayd relayd.cpp)
-target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core yaml-cpp::yaml-cpp)
+# spdlog: the daemon's logging backend (console/syslog/file sinks); the core
+# library stays logging-free (p33r0x::log facade, silent without a handler).
+target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core yaml-cpp::yaml-cpp
+                      spdlog::spdlog)
 target_compile_definitions(p33r0x-relayd
     PRIVATE P33R0X_VERSION="${PROJECT_VERSION}"
             P33R0X_SYSCONFDIR="${CMAKE_INSTALL_FULL_SYSCONFDIR}")

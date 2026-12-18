@@ -48,3 +48,16 @@ addr_echo:
   enabled: false         # set true to run the addr-echo service
   host: "0.0.0.0"        # listen address
   port: 4204             # UDP port (0 = ephemeral)
+
+# Logging (spdlog sinks). The console sink writes to stdout — under systemd
+# that is the journal. The syslog sink sends through syslog() tagged
+# "p33r0x-relayd" (also the journal); "both" enables the two together. The
+# optional file sink is a rotating file. Log messages are plain-English
+# operational telemetry (not translated): incoming connections, DHT table
+# maintenance, replication. Level "debug" adds the per-request detail.
+logging:
+  level: info            # trace|debug|info|warn|error|critical|off
+  sink: console          # console|syslog|both
+  # file: ""             # rotating log file path (empty = console/syslog only)
+  # file_size_mb: 10     # per-file size before rotation, MB
+  # file_count: 5        # rotated files to keep

@@ -17,9 +17,11 @@
 #include "dht/dht_node.h"
 
 #include "crypto/gost.h"
+#include "log.h"
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <mutex>
 #include <utility>
 
@@ -173,9 +175,20 @@ std::size_t DhtNode::refresh()
     std::set<NodeId> contacted;
     discover_peers(target, known, contacted);
 
-    const std::lock_guard<std::mutex> lock(mutex_);
-    const std::size_t                 size_after = table_.size();
-    return size_after > size_before ? size_after - size_before : 0;
+    std::size_t added      = 0;
+    std::size_t size_after = 0;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        size_after = table_.size();
+        added      = size_after > size_before ? size_after - size_before : 0;
+    }
+    // Operational telemetry (plain English, outside the lock): a growing
+    // table is the seed doing its job; an unchanged one is Debug detail.
+    if (added > 0)
+        log::info(std::format("dht: refresh: +{} neighbors (table {})", added, size_after));
+    else if (log::enabled(log::Level::Debug))
+        log::debug(std::format("dht: refresh: no new neighbors (table {})", size_after));
+    return added;
 }
 
 std::size_t DhtNode::replicate_stored()
@@ -195,6 +208,17 @@ std::size_t DhtNode::replicate_stored()
     std::size_t accepted = 0;
     for (const Record& r : records)
         accepted += store(r);
+    // Operational telemetry (plain English): replication progress. A record
+    // kept only locally is fine (the seed is the anchor), so zero remote
+    // copies is Debug detail, not a warning.
+    if (!records.empty())
+    {
+        if (accepted > 0)
+            log::info(std::format(
+                    "dht: replication: {} copies accepted ({} records)", accepted, records.size()));
+        else if (log::enabled(log::Level::Debug))
+            log::debug(std::format("dht: replication: no remote copies ({} records)", records.size()));
+    }
     return accepted;
 }
 
@@ -298,8 +322,14 @@ bool DhtNode::rpc_store(const Record& record)
 {
     if (record.expired(clock_()))
         return false;
-    const std::lock_guard<std::mutex> lock(mutex_);
-    local_store_[record.key] = record;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        local_store_[record.key] = record;
+    }
+    // Operational telemetry (plain English, outside the lock): the local
+    // store gained a record (key prefix only).
+    if (log::enabled(log::Level::Debug))
+        log::debug(std::format("dht: stored record (key {})", record.key.to_hex().substr(0, 16)));
     return true;
 }
 

@@ -17,6 +17,7 @@
 add_library(p33r0x_core SHARED
     crypto/gost.cpp
     i18n.cpp
+    log.cpp
     bootstrap/bootstrap.cpp
     bootstrap/dns_seed.cpp
     bootstrap/irc.cpp

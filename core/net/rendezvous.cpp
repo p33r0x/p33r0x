@@ -16,6 +16,8 @@
 
 #include "net/rendezvous.h"
 
+#include "log.h"
+
 #include <arpa/inet.h> // inet_ntop, ntohs
 #include <poll.h>
 #include <sys/socket.h> // getpeername
@@ -24,6 +26,8 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <format>
+#include <string_view>
 #include <utility>
 
 namespace p33r0x::net
@@ -51,6 +55,21 @@ constexpr int kClientPollMs = 100;
 // I/O timeout for the client connection, ms: a peer that stalls mid-frame
 // must not wedge the thread forever.
 constexpr int kClientIoTimeoutMs = 2000;
+
+// The first `n` bytes as lowercase hex — a short peer identifier for log
+// lines (the full display fingerprint is too long for telemetry).
+std::string hex_prefix(const uint8_t* data, std::size_t n)
+{
+    static constexpr std::string_view kHex = "0123456789abcdef";
+    std::string                       out;
+    out.reserve(n * 2);
+    for (std::size_t i = 0; i < n; i++)
+    {
+        out.push_back(kHex[data[i] >> 4]);
+        out.push_back(kHex[data[i] & 0x0F]);
+    }
+    return out;
+}
 
 // --- little-endian / field codec (local to this module) ---
 
@@ -333,6 +352,12 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
 {
     conn.set_timeouts(static_cast<int>(opts_.io_timeout_ms), static_cast<int>(opts_.io_timeout_ms));
     live_connections_.fetch_add(1);
+    // Operational telemetry (plain English): one line per incoming connection.
+    std::string peer_host;
+    uint16_t    peer_port = 0;
+    static_cast<void>(conn.peer_address(peer_host, peer_port));
+    if (log::enabled(log::Level::Info))
+        log::info(std::format("rendezvous: connection from {}:{}", peer_host, peer_port));
     // Every fingerprint this connection registers (a client normally
     // registers one, but the protocol allows more): on disconnect ALL of
     // them are erased (owner-guarded), not just the last one.
@@ -385,6 +410,8 @@ void RendezvousServer::handle_connection(TcpConnection conn, std::size_t conn_id
         finished_conns_.push_back(conn_id);
     }
     live_connections_.fetch_sub(1);
+    if (log::enabled(log::Level::Debug))
+        log::debug(std::format("rendezvous: connection closed {}:{}", peer_host, peer_port));
     conn.close();
 }
 
@@ -436,7 +463,14 @@ void RendezvousServer::handle_register(TcpConnection&                        con
         registrations_[msg.fp] = std::move(reg);
     }
     if (!already)
+    {
+        // Operational telemetry: a peer joined the registry (fingerprint prefix).
+        if (log::enabled(log::Level::Info))
+            log::info(std::format("rendezvous: peer {} registered ({})",
+                                  hex_prefix(msg.fp.data(), 8),
+                                  msg.has_udp ? "udp" : "tcp"));
         conn_fps.push_back(msg.fp);
+    }
     conn.send_frame(encode_register_ok(tcp_host, tcp_port)); // throws if the peer vanished
 }
 
@@ -462,6 +496,10 @@ void RendezvousServer::handle_rendezvous_req(TcpConnection& conn, std::span<cons
             info.tcp_port         = r.tcp_port;
         }
     }
+    // Operational telemetry: a lookup request (fingerprint prefix, hit/miss).
+    if (log::enabled(log::Level::Debug))
+        log::debug(std::format(
+                "rendezvous: lookup {} {}", hex_prefix(target_fp.data(), 8), info.found ? "hit" : "miss"));
     conn.send_frame(encode_rendezvous_rsp(info)); // throws if the peer vanished
 }
 

@@ -16,9 +16,12 @@
 
 #include "net/dht_transport.h"
 
+#include "log.h"
+
 #include <poll.h>
 
 #include <cerrno>
+#include <format>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -44,6 +47,18 @@ constexpr int kPollWindowMs = 200;
 // Request header: the rpc type (1 byte) followed by the sender's node_id
 // (32 bytes), so the server can learn the requesting peer. The payload follows.
 constexpr std::size_t kRequestHeaderSize = 1 + dht::NodeId::kSize;
+
+// The RPC type name for a log line ("find_nodes"/"store"/"get").
+const char* rpc_type_name(uint8_t type)
+{
+    switch (static_cast<DhtRpcType>(type))
+    {
+        case DhtRpcType::FindNodeReq: return "find_nodes";
+        case DhtRpcType::StoreReq: return "store";
+        case DhtRpcType::GetReq: return "get";
+        default: return "unknown";
+    }
+}
 
 // --- little-endian / field codec (local to this module) ---
 
@@ -357,6 +372,11 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     if (req.size() < kRequestHeaderSize)
         return; // malformed: no response, the peer sees a close
     std::vector<uint8_t> resp;
+    std::string          peer_host;
+    uint16_t             peer_port = 0;
+    static_cast<void>(conn.peer_address(peer_host, peer_port));
+    dht::NodeId sender_id;
+    bool        have_sender = false;
     {
         // Serialize the learn+dispatch of this request against the other
         // connections. The frame read above and the response write below stay
@@ -364,16 +384,23 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
         // DhtNode is itself thread-safe; node_mutex_ keeps one request atomic.
         const std::lock_guard<std::mutex> lock(node_mutex_);
         std::size_t                       off = 1;
-        dht::NodeId                       sender_id;
         if (read_node_id(req, off, sender_id))
         {
-            std::string peer_host;
-            uint16_t    peer_port = 0;
-            if (conn.peer_address(peer_host, peer_port))
-                node_.add_neighbor(sender_id, dht::Endpoint{ peer_host, peer_port });
+            have_sender = true;
+            node_.add_neighbor(sender_id, dht::Endpoint{ peer_host, peer_port });
         }
         if (!dispatch_request(req, resp))
             return; // malformed / unknown: no response, the peer sees a close
+    }
+    // Operational telemetry (plain English): one line per RPC, outside the
+    // node lock so a slow sink cannot stall the other connections.
+    if (log::enabled(log::Level::Debug))
+    {
+        log::debug(std::format("dht: {} rpc from {}{}",
+                               rpc_type_name(req[0]),
+                               have_sender ? sender_id.to_hex().substr(0, 16) : std::string("?"),
+                               peer_host.empty() ? std::string()
+                                                 : " at " + peer_host + ":" + std::to_string(peer_port)));
     }
     conn.send_frame(resp);
 }

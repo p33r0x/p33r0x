@@ -34,6 +34,10 @@ Type=simple
 ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/p33r0x-relayd
 User=p33r0x
 Group=p33r0x
+# The syslog logging sink (logging.sink: syslog|both in relayd.yaml) tags
+# its messages "p33r0x-relayd" via openlog(); this is the unit default for
+# the process — the journal shows it as the message identifier.
+SyslogIdentifier=p33r0x-relayd
 # Identity password for the encrypted account (DHT role), from an optional
 # env file: create /etc/p33r0x/relayd.env (mode 600) with
 # P33R0X_IDENTITY_PASSWORD=... The leading "-" ignores a missing file, so a
