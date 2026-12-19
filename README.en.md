@@ -209,10 +209,14 @@ Project documents (bilingual — .ru.md / .en.md pairs):
 
 - `PLAN.ru.md` / `PLAN.en.md` — detailed development plan (architecture, crypto, protocol, phases)
 - `docs/VERSIONING.ru.md` / `docs/VERSIONING.en.md` — protocol versioning and crypto agility (suites, PQ migration)
+- `docs/PROTOCOL.ru.md` / `docs/PROTOCOL.en.md` — wire-protocol specification (handshake, envelope, DHT, relay, addr-echo)
 - `docs/I18N.ru.md` / `docs/I18N.en.md` — gettext localization: design, workflow, integration
 - `docs/RISKS.ru.md` / `docs/RISKS.en.md` — risk register
 - `docs/PHASE0.ru.md` / `docs/PHASE0.en.md` — GOST stack verification results (gost-engine)
 - `docs/SEED_NODE.ru.md` / `docs/SEED_NODE.en.md` — deploying the seed node (VPS): relayd, firewall, DNS seed
+- `docs/THREAT_MODEL.ru.md` / `docs/THREAT_MODEL.en.md` — threat model (assets, adversaries, threats, mitigations)
+- `docs/RELAY_GUIDE.ru.md` / `docs/RELAY_GUIDE.en.md` — relay operation guide (operations, federation, monitoring)
+- `docs/ONION.ru.md` / `docs/ONION.en.md` — onion routing design (phase 3: chains, Sphinx layers, PoP, guards)
 - `tests/phase0/` — primitive PoC tests (CLI + EVP API)
 
 ## Status

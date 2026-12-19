@@ -210,10 +210,14 @@ cmake --build build/dev --target doc-ru  # только русский
 - `PLAN.ru.md` / `PLAN.en.md` — подробный план разработки (архитектура, крипта, протокол, фазы)
 - `docs/VERSIONING.ru.md` / `docs/VERSIONING.en.md` — версионность протокола и криптогибкость
   (криптографические наборы, PQ-миграция)
+- `docs/PROTOCOL.ru.md` / `docs/PROTOCOL.en.md` — спецификация wire-протоколов (рукопожатие, конверт, DHT, реле, addr-echo)
 - `docs/I18N.ru.md` / `docs/I18N.en.md` — локализация gettext: устройство, порядок работы, интеграция
 - `docs/RISKS.ru.md` / `docs/RISKS.en.md` — реестр рисков
 - `docs/PHASE0.ru.md` / `docs/PHASE0.en.md` — результаты проверки ГОСТ-стека (gost-engine)
 - `docs/SEED_NODE.ru.md` / `docs/SEED_NODE.en.md` — развёртывание seed-узла (VPS): relayd, файрвол, DNS-seed
+- `docs/THREAT_MODEL.ru.md` / `docs/THREAT_MODEL.en.md` — модель угроз (активы, противники, угрозы, меры)
+- `docs/RELAY_GUIDE.ru.md` / `docs/RELAY_GUIDE.en.md` — руководство оператора реле (эксплуатация, федерация, мониторинг)
+- `docs/ONION.ru.md` / `docs/ONION.en.md` — дизайн onion routing (фаза 3: цепочки, Sphinx-слои, PoP, guard'ы)
 - `tests/phase0/` — PoC-тесты примитивов (CLI + EVP API)
 
 ## Статус
