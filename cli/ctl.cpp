@@ -70,6 +70,7 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -533,6 +534,15 @@ const char* punch_state_name(net::PunchState s)
     return "?";
 }
 
+// A random jitter in ms (0..500): two sides running in lockstep can repeat
+// the same miss alignment attempt after attempt; the jitter decorrelates
+// their cycles (the settle delay and the inter-attempt pause).
+uint32_t jitter_ms()
+{
+    static std::mt19937 rng{ std::random_device{}() };
+    return std::uniform_int_distribution<uint32_t>(0, 500)(rng);
+}
+
 /**
  * \if RUSSIAN
  * \brief Проверить режим и его позиционные аргументы; заполнить Options.
@@ -714,8 +724,9 @@ std::string punch_attempt(net::RendezvousClient&         client,
         if (!client.register_peer(own_fp, &observed, obs_host, obs_port, 5000))
             throw std::runtime_error(gettext("relay registration failed"));
 
-        // 3. Settle, then wait for the peer's registration (both sides race).
-        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs));
+        // 3. Settle (+ jitter), then wait for the peer's registration (both
+        //    sides race).
+        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs + jitter_ms()));
         net::RendezvousInfo info;
         uint32_t            waited_ms = 0;
         while (waited_ms < wait_sec * 1000)
@@ -833,7 +844,8 @@ int do_punch(Options& opt)
             std::cout << i18n::format(gettext("attempt {0}: failed - {1}"), attempt, failure) << "\n";
         }
         if (attempt < opt.attempts)
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+            // Pause (+ jitter): decorrelates the two sides' attempt cycles.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000 + jitter_ms()));
     }
 
     std::cout << i18n::format(gettext("summary: {0}/{1} attempts succeeded ({2}%)"),
