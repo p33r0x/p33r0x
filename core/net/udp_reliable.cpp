@@ -235,13 +235,27 @@ std::vector<uint8_t> ReliableArq::process_received(const ReliablePacket& pkt)
 
 void ReliableArq::retransmit_due(uint64_t now_ms, std::vector<std::vector<uint8_t>>& out)
 {
-    for (auto& [seq, pending] : unacked_)
+    for (auto it = unacked_.begin(); it != unacked_.end();)
     {
-        if (now_ms >= pending.sent_ms + rto_ms_)
+        if (now_ms >= it->second.sent_ms + rto_ms_)
         {
-            out.push_back(encode_reliable_data(seq, pending.payload));
-            pending.sent_ms = now_ms;
-            ++pending.attempts;
+            // Audit L4: give up after kMaxRetransmitAttempts — a peer that
+            // never acks would otherwise hold the entry (and the bandwidth)
+            // for the whole connection. The message is lost; the upper layer
+            // sees the lack of progress.
+            if (it->second.attempts >= kMaxRetransmitAttempts)
+            {
+                it = unacked_.erase(it);
+                continue;
+            }
+            out.push_back(encode_reliable_data(it->first, it->second.payload));
+            it->second.sent_ms = now_ms;
+            ++it->second.attempts;
+            ++it;
+        }
+        else
+        {
+            ++it;
         }
     }
 }

@@ -16,6 +16,7 @@
 
 #include "identity/contacts.h"
 
+#include "crypto/gost.h"
 #include "i18n.h"
 
 #include <algorithm>
@@ -72,7 +73,34 @@ bool valid_name(std::string_view s)
 {
     if (s.empty())
         return false;
-    return s.find_first_of("\t\n\r") == std::string_view::npos;
+    // Audit L2: reject C0 control characters — including ESC (0x1B), the
+    // terminal-escape vector — and DEL; the name is printed by the UI. Tab is
+    // the field separator, so it is rejected too (it is C0). Bytes >= 0x80 are
+    // allowed: they are UTF-8 (Cyrillic etc.), and their continuation bytes
+    // overlap the obsolete C1 range, which modern terminals do not interpret
+    // (escapes are ESC-based, i.e. C0, blocked above).
+    return std::ranges::all_of(s,
+                               [](char c)
+                               {
+                                   const unsigned uc = static_cast<unsigned char>(c);
+                                   return uc >= 0x20 && uc != 0x7f;
+                               });
+}
+
+// Audit L2: the fingerprint must be derived from the public key (the
+// suite-bound Streebog-512). A contacts file pairing a victim's fingerprint
+// with an attacker's key would otherwise substitute the key on lookup.
+bool fingerprint_matches_pub(const std::vector<uint8_t>& fingerprint, const std::vector<uint8_t>& pub_raw)
+{
+    try
+    {
+        const crypto::KeyPair pub = crypto::KeyPair::public_from_raw(pub_raw);
+        return pub.fingerprint() == fingerprint;
+    }
+    catch (const crypto::CryptoError&)
+    {
+        return false; // an unparseable public key
+    }
 }
 
 } // namespace
@@ -95,7 +123,10 @@ void ContactStore::add(Contact contact)
     if (contact.pub_raw.size() != kPubRawSize)
         throw IdentityError(gettext("contacts: pub_raw must be 128 bytes"));
     if (!valid_name(contact.name))
-        throw IdentityError(gettext("contacts: invalid name (empty or contains \\t/\\n/\\r)"));
+        throw IdentityError(
+                gettext("contacts: invalid name (empty or contains control characters)"));
+    if (!fingerprint_matches_pub(contact.fingerprint, contact.pub_raw))
+        throw IdentityError(gettext("contacts: fingerprint does not match the public key"));
     for (auto& c : contacts_)
     {
         if (c.fingerprint == contact.fingerprint)
@@ -176,6 +207,9 @@ bool ContactStore::load(const std::string& path)
             throw IdentityError(i18n::format(gettext("contacts: invalid name in line {0}"), lineno));
         if (c.fingerprint.size() != kFingerprintSize || c.pub_raw.size() != kPubRawSize)
             throw IdentityError(i18n::format(gettext("contacts: invalid hex in line {0}"), lineno));
+        if (!fingerprint_matches_pub(c.fingerprint, c.pub_raw))
+            throw IdentityError(i18n::format(
+                    gettext("contacts: fingerprint does not match the public key in line {0}"), lineno));
         loaded.push_back(std::move(c));
     }
     contacts_ = std::move(loaded);

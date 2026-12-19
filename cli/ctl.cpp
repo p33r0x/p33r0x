@@ -156,6 +156,10 @@ struct Options
     std::string password;
     /** \if RUSSIAN \brief Пароль задан через --password. \else \brief The password was given via --password. \endif */
     bool have_password = false;
+    /** \if RUSSIAN \brief Файл с паролем (--password-file; первая строка). \else \brief The password file (--password-file; first line). \endif */
+    std::string password_file;
+    /** \if RUSSIAN \brief Пароль взят из --password-file. \else \brief The password came from --password-file. \endif */
+    bool have_password_file = false;
     /** \if RUSSIAN \brief Открытый PEM без шифрования. \else \brief Plaintext PEM without encryption. \endif */
     bool plaintext = false;
     /** \if RUSSIAN \brief Ожидаемый отпечаток пира (--expect-fp). \else \brief Expected peer fingerprint (--expect-fp). \endif */
@@ -219,11 +223,45 @@ std::string prompt_password()
 std::string require_password(const Options& opt)
 {
     if (opt.have_password)
+    {
+        // Audit L7: --password puts the secret in argv, readable via
+        // /proc/<pid>/cmdline (and the shell history) by every local user.
+        std::cerr << gettext(
+                "warning: --password exposes the password in the process list; prefer "
+                "--password-file or the prompt")
+                  << "\n";
         return opt.password;
+    }
+    if (opt.have_password_file)
+    {
+        // Audit L7: a password file keeps the secret out of argv (mode 600
+        // recommended); the first line is the password, trailing CR/space trimmed.
+        std::ifstream in(opt.password_file);
+        if (!in)
+            throw std::runtime_error(
+                    i18n::format(gettext("cannot read password file: {0}"), opt.password_file));
+        std::string line;
+        std::getline(in, line);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+            line.pop_back();
+        if (line.empty())
+            throw std::runtime_error(gettext("password file is empty"));
+        return line;
+    }
     if (!isatty(STDIN_FILENO))
         throw std::runtime_error(
-                gettext("no password given and stdin is not a terminal; use --password"));
-    return prompt_password();
+                gettext("no password given and stdin is not a terminal; use --password-file"));
+    // Audit L8: an empty password is almost certainly a mistaken Enter/EOF on
+    // the prompt — reject it instead of saving/loading an identity with an
+    // empty password. Re-prompt a few times, then give up.
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+        std::string pw = prompt_password();
+        if (!pw.empty())
+            return pw;
+        std::cerr << gettext("empty password; try again") << "\n";
+    }
+    throw std::runtime_error(gettext("no password given"));
 }
 
 // Load the identity key, creating and saving it on first use.
@@ -704,6 +742,11 @@ Options parse_args(const std::vector<std::string>& args)
             o.password      = value("--password");
             o.have_password = true;
         }
+        else if (a == "--password-file")
+        {
+            o.password_file      = value("--password-file");
+            o.have_password_file = true;
+        }
         else if (a == "--plaintext")
         {
             o.plaintext = true;
@@ -984,7 +1027,9 @@ void print_usage()
             "  --identity FILE     identity file (default: ./p33r0x-identity.pem)\n"
             "  --port N            listen port, 0 = ephemeral (default: 0)\n"
             "  --bind HOST         listen address (default: 0.0.0.0)\n"
-            "  --password PW       identity password (prompted interactively if omitted)\n"
+            "  --password PW       identity password (INSECURE: visible in the process list; "
+            "prefer --password-file)\n"
+            "  --password-file F   read the identity password from file F (first line; mode 600)\n"
             "  --plaintext         use or save the identity as plaintext PEM (dev only)\n"
             "  --expect-fp FP      expected peer fingerprint (display format or hex)\n"
             "  --yes               accept any peer fingerprint without checking\n"

@@ -134,6 +134,25 @@ inline constexpr std::size_t kMaxDeliveredEntries = 1024;
 
 /**
  * \if RUSSIAN
+ * \brief Максимум попыток ретрансмиссии DATA до отказа.
+ *
+ * Пир, который никогда не ack'ит, иначе удерживал бы запись в unacked_ и
+ * полосу весь срок соединения (аудит L4). После этой доли сообщений
+ * сдаётся: запись удаляется, верхний уровень видит отсутствие прогресса.
+ * При RTO 500 мс это ~5 с ретрансляций.
+ * \else
+ * \brief The maximum DATA retransmission attempts before giving up.
+ *
+ * A peer that never acks would otherwise hold the entry in unacked_ (and
+ * the bandwidth) for the whole connection (audit L4). After this share the
+ * message is given up on: the entry is erased and the upper layer sees the
+ * lack of progress. At a 500 ms RTO this is ~5 s of retransmissions.
+ * \endif
+ */
+inline constexpr unsigned kMaxRetransmitAttempts = 10;
+
+/**
+ * \if RUSSIAN
  * \brief Таймаут ретрансмиссии по умолчанию, мс: через это время после
  *        отправки DATA без ack пакет ретранслируется.
  * \else

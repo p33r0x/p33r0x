@@ -351,6 +351,26 @@ TEST(ReliableArq, DeliveredQueueIsCapped)
     EXPECT_FALSE(arq.process_received(rp).empty());
 }
 
+TEST(ReliableArq, RetransmitsAreCapped)
+{
+    // Audit L4: a peer that never acks must not hold the unacked entry (and
+    // the bandwidth) forever — after kMaxRetransmitAttempts the message is
+    // given up on and the slot freed.
+    net::ReliableArq           arq(500); // RTO 500 ms
+    const std::vector<uint8_t> pkt = arq.prepare_send(bytes("msg"), /*now_ms=*/0);
+    ASSERT_FALSE(pkt.empty());
+    std::vector<std::vector<uint8_t>> out;
+    uint64_t                          now = 500;
+    for (int i = 0; i < 50; i++)
+    {
+        out.clear();
+        arq.retransmit_due(now, out);
+        now += 500;
+    }
+    // After many RTO expiries the entry is gone: no more retransmissions.
+    EXPECT_TRUE(out.empty());
+}
+
 // --- Hole punching (PLAN §5.2) ---
 
 namespace

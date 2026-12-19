@@ -557,6 +557,26 @@ TEST(Contacts, ValidationRejectsBadData)
     EXPECT_EQ(store.size(), 0u); // nothing was added
 }
 
+TEST(Contacts, RejectsFingerprintPubMismatch)
+{
+    // Audit L2: the fingerprint must be derived from the public key — a
+    // contact pairing one identity's fingerprint with another's key is a
+    // key-substitution attempt and must be rejected.
+    ContactStore store;
+    const auto   a = Identity::create();
+    const auto   b = Identity::create();
+    Contact      mismatched;
+    mismatched.name        = "alice";
+    mismatched.fingerprint = b.fingerprint;   // b's fingerprint...
+    mismatched.pub_raw     = a.key.pub_raw(); // ...with a's key
+    EXPECT_THROW(store.add(mismatched), IdentityError);
+    EXPECT_EQ(store.size(), 0u);
+
+    // A consistent contact is accepted.
+    EXPECT_NO_THROW(store.add(make_contact("bob", b)));
+    EXPECT_EQ(store.size(), 1u);
+}
+
 TEST(Contacts, Persistence)
 {
     ContactStore store;

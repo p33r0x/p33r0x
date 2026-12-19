@@ -35,6 +35,7 @@
 #include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -187,9 +188,23 @@ int main(int argc, char** argv)
         const std::vector<dht::NodeContact> contacts = read_contacts(o);
         if (contacts.empty())
             throw std::runtime_error(gettext("no bootstrap contacts found"));
-        const uint64_t             ts       = (o.ts_ms != 0) ? o.ts_ms : now_ms();
-        const uint64_t             ttl_ms   = o.ttl_seconds * 1000;
-        const std::vector<uint8_t> manifest = bootstrap::build_dns_manifest(ts, ttl_ms, contacts);
+        // Audit L10: the manifest encodes the host length in u8 and the
+        // contact count in u16, and ttl_seconds*1000 must not overflow —
+        // validate before building so a bad config fails loudly instead of
+        // silently corrupting the manifest (clients would reject it).
+        if (contacts.size() > 0xffff)
+            throw std::runtime_error(gettext("too many bootstrap contacts (max 65535)"));
+        for (const dht::NodeContact& c : contacts)
+        {
+            if (!bootstrap::valid_host_token(c.endpoint.host))
+                throw std::runtime_error(
+                        gettext("bootstrap host invalid (must be printable ASCII, <= 255 bytes)"));
+        }
+        if (o.ttl_seconds > std::numeric_limits<uint64_t>::max() / 1000)
+            throw std::runtime_error(gettext("--ttl too large"));
+        const uint64_t             ts = (o.ts_ms != 0) ? o.ts_ms : now_ms();
+        const std::vector<uint8_t> manifest =
+                bootstrap::build_dns_manifest(ts, o.ttl_seconds * 1000, contacts);
         std::cout << bootstrap::hex_encode(manifest) << "\n";
         return 0;
     }
