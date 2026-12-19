@@ -14,7 +14,7 @@ SEED_NODE (deployment), THREAT_MODEL (security).
 - Sizes: fingerprint **32 B**, node_id **32 B**, identity public key
   **128 B** (raw X_le||Y_le), signature **128 B**, msg_id **16 B**, nonce
   **16 B** (base 8 + seq 8), AEAD tag **32 B**.
-- Protocol version: `kProtocolVersion` = **1** (u8). In the handshake and
+- Protocol version: `kProtocolVersion` = **2** (u8). In the handshake and
   the envelope — a dedicated field; in the bootstrap/relay protocols
   (DHT-RPC, rendezvous, ARQ, punch) — the first byte of the frame/packet,
   in addr-echo — the byte after the magic u32, in the DNS-seed manifest —
@@ -184,15 +184,22 @@ the table — k-buckets, k = 20.
 
 ```
 [key 32]
+[pub 128]                    the owner's public key (raw x||y)
 [value_len u32 LE][value]
 [sig_len u32 LE][sig]        the owner signature (identity key)
 [expires_at u64 LE]          the expiry, UTC ms
 ```
 
-The signature covers the signing_payload = `key || value` (expires_at is
-not in the signature — the consumer checks the expiry separately). The
-addr record: value = PeerAddrValue (the observed address), the signature —
-by the owner's identity key.
+The signature covers the signing_payload = `key || pub || value`
+(expires_at is not in the signature — the consumer checks the expiry
+separately). The owner's public key travels inside the record: both the
+store and the consumer verify the signature without outside knowledge.
+**Ownership:** the store allows overwriting a key only with the same
+`pub` (first-writer-wins) — a foreign record with a valid self-signature
+is rejected. The addr record: value = PeerAddrValue (the observed
+address), and additionally `key == node_id(pub)` — this binds the record
+to its owner (spoofing someone else's node_id requires their private
+key).
 
 ### 6.3 RPC over TCP (framing §1)
 
@@ -293,7 +300,7 @@ bootstrap candidates only; trust — the fingerprint check in the handshake.
 
 ### 10.1 Wire versions
 
-Every protocol carries a version byte (u8, `kProtocolVersion` = 1):
+Every protocol carries a version byte (u8, `kProtocolVersion` = 2):
 
 | Protocol | Where the version lives | Mismatch behaviour |
 |---|---|---|
@@ -307,9 +314,15 @@ Every protocol carries a version byte (u8, `kProtocolVersion` = 1):
 | DNS-seed manifest | first byte (§9) | the manifest is rejected (empty list) |
 
 Acceptance rule: `kMinSupportedProtocolVersion <= v <= kProtocolVersion`
-(now 1..1). `v` above the current one — "too new" (the peers have not
+(now 2..2). `v` above the current one — "too new" (the peers have not
 upgraded yet); `v` below the minimum — "marked unsupported". The recipient
 rejects both cases (fail-closed).
+
+**History:** v1 is retired (the minimum was raised from 1 to 2) — the DHT
+record gained the owner's `pub` (`key||pub||value||sig` format); the old
+format is not parsed. This demonstrates the "breaking change → bump +
+raise the minimum" rule (VERSIONING §2.1). The network was empty at
+retirement time — the cheapest moment for such a break.
 
 **A malformed packet is not a version.** A structurally broken frame (short
 header, garbage) gets no answer at all: the server closes the connection or

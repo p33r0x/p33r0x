@@ -19,18 +19,25 @@
  * \file
  * \brief Запись DHT: ключ + значение, подписанные владельцем.
  *
- * `{key, value, sig_by_owner, expires_at}` (PLAN §4.1). DHT — лишь хранилище:
- * значение подписано ключом владельца, доверие — к подписи (её проверяет
- * потребитель, знающий публичный ключ владельца). Значение — непрозрачные
- * байты (дескриптор пользователя §4.2 или запись сервиса имён §4.3).
+ * `{key, pub, value, sig_by_owner, expires_at}` (PLAN §4.1). DHT — лишь
+ * хранилище: значение подписано ключом владельца, а публичный ключ владельца
+ * несётся в самой записи — поэтому и стор, и потребитель могут проверить
+ * подпись без внешних сведений. Стор разрешает перезапись ключа только тем
+ * же ключом (first-writer-wins владение); для addr-записи ключ выводится из
+ * pub (key == node_id(pub)), что связывает запись с владельцем. Значение —
+ * непрозрачные байты (дескриптор пользователя §4.2 или запись сервиса имён §4.3).
  * \else
  * \file
  * \brief A DHT record: key + owner-signed value.
  *
- * `{key, value, sig_by_owner, expires_at}` (PLAN §4.1). The DHT is only a
- * store: the value is signed by the owner's key, trust is in the signature
- * (verified by a consumer that knows the owner's public key). The value is
- * opaque bytes (a user descriptor §4.2 or a name-service record §4.3).
+ * `{key, pub, value, sig_by_owner, expires_at}` (PLAN §4.1). The DHT is only
+ * a store: the value is signed by the owner's key, and the owner's public key
+ * travels inside the record — so both the store and the consumer can verify
+ * the signature without outside knowledge. The store allows overwriting a key
+ * only with the same key (first-writer-wins ownership); for addr records the
+ * key is derived from pub (key == node_id(pub)), binding the record to its
+ * owner. The value is opaque bytes (a user descriptor §4.2 or a name-service
+ * record §4.3).
  * \endif
  */
 #ifndef P33R0X_CORE_DHT_RECORD_H
@@ -50,15 +57,17 @@ namespace p33r0x::dht
  * \if RUSSIAN
  * \brief Запись DHT.
  *
- * Ключ и значение; значение подписано закрытым ключом владельца (подпись
- * покрывает key||value). DHT хранит и реплицирует записи, не доверяя им
- * сверх проверки подписи потребителем.
+ * Ключ, публичный ключ владельца и значение; значение подписано закрытым
+ * ключом владельца (подпись покрывает key||pub||value). DHT хранит и
+ * реплицирует записи, не доверяя им сверх проверки подписи; стор разрешает
+ * перезапись ключа только тем же публичным ключом.
  * \else
  * \brief A DHT record.
  *
- * Key and value; the value is signed by the owner's private key (the
- * signature covers key||value). The DHT stores and replicates records
- * without trusting them beyond the consumer's signature check.
+ * Key, the owner's public key and value; the value is signed by the owner's
+ * private key (the signature covers key||pub||value). The DHT stores and
+ * replicates records without trusting them beyond the signature check; the
+ * store allows overwriting a key only with the same public key.
  * \endif
  */
 struct Record
@@ -71,6 +80,18 @@ struct Record
      * \endif
      */
     NodeId key;
+    /**
+     * \if RUSSIAN
+     * \brief Публичный ключ владельца (raw x||y, 128 байт, 34.10-2012).
+     *        Несётся в записи: подпись проверяется по нему без внешних
+     *        сведений; стор сверяет его при перезаписи ключа.
+     * \else
+     * \brief The owner's public key (raw x||y, 128 bytes, 34.10-2012).
+     *        Carried inside the record: the signature is verified against it
+     *        without outside knowledge; the store compares it on overwrite.
+     * \endif
+     */
+    std::vector<uint8_t> pub;
     /**
      * \if RUSSIAN
      * \brief Непрозрачное значение (дескриптор пользователя или запись имени).
@@ -100,9 +121,9 @@ struct Record
 
     /**
      * \if RUSSIAN
-     * \brief Что подписывает sig: key(32) || value.
+     * \brief Что подписывает sig: key(32) || pub(128) || value.
      * \else
-     * \brief What sig covers: key(32) || value.
+     * \brief What sig covers: key(32) || pub(128) || value.
      * \endif
      */
     std::vector<uint8_t> signing_payload() const;
@@ -118,21 +139,23 @@ struct Record
 
     /**
      * \if RUSSIAN
-     * \brief Проверка подписи владельца по key||value. Возвращает false при
-     *        любой ошибке (не бросает).
+     * \brief Проверка подписи владельца по key||pub||value ключом pub из
+     *        самой записи. Возвращает false при любой ошибке (не бросает):
+     *        пустой/некорректный pub, несовпадение подписи.
      * \else
-     * \brief Verifies the owner signature over key||value. Returns false on
-     *        any error (does not throw).
+     * \brief Verifies the owner signature over key||pub||value against the
+     *        pub carried by the record itself. Returns false on any error
+     *        (does not throw): empty/malformed pub, signature mismatch.
      * \endif
      */
-    bool verify(const crypto::KeyPair& owner_pub) const;
+    bool verify() const;
 
     /**
      * \if RUSSIAN
-     * \brief Wire-формат: key(32) || value_len(u32 LE) || value ||
+     * \brief Wire-формат: key(32) || pub(128) || value_len(u32 LE) || value ||
      *        sig_len(u32 LE) || sig || expires_at(u64 LE).
      * \else
-     * \brief Wire format: key(32) || value_len(u32 LE) || value ||
+     * \brief Wire format: key(32) || pub(128) || value_len(u32 LE) || value ||
      *        sig_len(u32 LE) || sig || expires_at(u64 LE).
      * \endif
      */
@@ -140,9 +163,11 @@ struct Record
 
     /**
      * \if RUSSIAN
-     * \brief Разбор wire-формата. Возвращает false на повреждённых данных.
+     * \brief Разбор wire-формата. Возвращает false на повреждённых данных
+     *        (в том числе если pub не 128 байт).
      * \else
-     * \brief Parses the wire format. Returns false on malformed data.
+     * \brief Parses the wire format. Returns false on malformed data
+     *        (including a pub that is not 128 bytes).
      * \endif
      */
     static bool from_wire(std::span<const uint8_t> data, Record& out);

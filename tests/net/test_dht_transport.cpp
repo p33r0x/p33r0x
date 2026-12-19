@@ -46,6 +46,7 @@
 #include <utility>
 #include <vector>
 
+namespace crypto   = p33r0x::crypto;
 namespace dht      = p33r0x::dht;
 namespace net      = p33r0x::net;
 namespace protocol = p33r0x::protocol;
@@ -85,11 +86,16 @@ public:
 
 dht::Record make_record(const dht::NodeId& key, const std::vector<uint8_t>& value, uint64_t expires)
 {
-    dht::Record r;
+    // The server's rpc_store verifies the signature, so the record must be
+    // properly signed. One shared test owner is enough (the key is arbitrary
+    // for the generic store; only the addr layer binds key to node_id(pub)).
+    static const crypto::KeyPair owner = crypto::KeyPair::generate();
+    dht::Record                  r;
     r.key        = key;
+    r.pub        = owner.pub_raw();
     r.value      = value;
-    r.sig        = std::vector<uint8_t>(128, 0x7A);
     r.expires_at = expires;
+    r.sig        = owner.sign(r.signing_payload());
     return r;
 }
 

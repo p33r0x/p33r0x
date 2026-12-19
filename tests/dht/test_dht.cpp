@@ -73,14 +73,18 @@ NodeId id_with_two(uint8_t first, uint8_t last)
     return NodeId::from_bytes(arr);
 }
 
-// Build a record with a uniform dummy signature and an absolute deadline.
-Record make_record(const NodeId& key, const std::vector<uint8_t>& value, uint8_t sig_byte, uint64_t expires)
+// Build a record properly signed by `owner`. The generic store does not
+// require key == node_id(pub) (only the addr layer does), so `key` is arbitrary
+// and `owner` is just a valid signer; rpc_store verifies the signature, so the
+// record must carry the owner's pub and a real signature over key||pub||value.
+Record make_record(const NodeId& key, const std::vector<uint8_t>& value, const KeyPair& owner, uint64_t expires)
 {
     Record r;
     r.key        = key;
+    r.pub        = owner.pub_raw();
     r.value      = value;
-    r.sig        = std::vector<uint8_t>(128, sig_byte);
     r.expires_at = expires;
+    r.sig        = owner.sign(r.signing_payload());
     return r;
 }
 
@@ -329,16 +333,19 @@ TEST(RoutingTable, AllContacts)
 
 // --- Record ---
 
-TEST(Record, SigningPayloadIsKeyThenValue)
+TEST(Record, SigningPayloadIsKeyPubThenValue)
 {
     Record r;
     r.key                        = NodeId::from_bytes(std::vector<uint8_t>(32, 0xAB));
+    r.pub                        = std::vector<uint8_t>(128, 0xCD);
     r.value                      = bytes("val");
     const std::vector<uint8_t> p = r.signing_payload();
-    ASSERT_EQ(p.size(), 32u + 3u);
+    ASSERT_EQ(p.size(), 32u + 128u + 3u);
     for (std::size_t i = 0; i < 32; ++i)
         EXPECT_EQ(p[i], 0xAB);
-    EXPECT_EQ(std::vector<uint8_t>(p.begin() + 32, p.end()), r.value);
+    for (std::size_t i = 32; i < 160; ++i)
+        EXPECT_EQ(p[i], 0xCD);
+    EXPECT_EQ(std::vector<uint8_t>(p.begin() + 160, p.end()), r.value);
 }
 
 TEST(Record, ExpiredDeadline)
@@ -357,6 +364,7 @@ TEST(Record, WireRoundtrip)
 {
     Record r;
     r.key                           = NodeId::from_data(bytes("key"));
+    r.pub                           = std::vector<uint8_t>(128, 0x77);
     r.value                         = bytes("value-data");
     r.sig                           = std::vector<uint8_t>(128, 0x5A);
     r.expires_at                    = 1234567890123ULL;
@@ -364,6 +372,7 @@ TEST(Record, WireRoundtrip)
     Record                     parsed;
     ASSERT_TRUE(Record::from_wire(wire, parsed));
     EXPECT_EQ(parsed.key, r.key);
+    EXPECT_EQ(parsed.pub, r.pub);
     EXPECT_EQ(parsed.value, r.value);
     EXPECT_EQ(parsed.sig, r.sig);
     EXPECT_EQ(parsed.expires_at, r.expires_at);
@@ -376,8 +385,9 @@ TEST(Record, WireRejectsMalformed)
     EXPECT_FALSE(Record::from_wire(std::vector<uint8_t>(10, 0), parsed)); // too short
     Record r;
     r.key                           = NodeId::from_bytes(std::vector<uint8_t>(32, 1));
+    r.pub                           = std::vector<uint8_t>(128, 2);
     r.value                         = bytes("abc");
-    r.sig                           = std::vector<uint8_t>(128, 2);
+    r.sig                           = std::vector<uint8_t>(128, 3);
     r.expires_at                    = 5;
     const std::vector<uint8_t> wire = r.to_wire();
     EXPECT_FALSE(Record::from_wire(std::span<const uint8_t>(wire.data(), wire.size() - 1), parsed));
@@ -391,26 +401,39 @@ TEST(Record, VerifySignature)
     const KeyPair owner = KeyPair::generate();
     Record        r;
     r.key   = NodeId::from_data(bytes("name"));
+    r.pub   = owner.pub_raw();
     r.value = bytes("payload");
     r.sig   = owner.sign(r.signing_payload());
-    EXPECT_TRUE(r.verify(owner));
-
-    const KeyPair other = KeyPair::generate();
-    EXPECT_FALSE(r.verify(other)); // not the owner
+    EXPECT_TRUE(r.verify()); // verifies against the pub the record carries
 
     Record bad = r;
     bad.value[0] ^= 1; // tampered value -> signature no longer matches
-    EXPECT_FALSE(bad.verify(owner));
+    EXPECT_FALSE(bad.verify());
+
+    // A different pub with the same signature: the signature does not match it.
+    const KeyPair other     = KeyPair::generate();
+    Record        wrong_pub = r;
+    wrong_pub.pub           = other.pub_raw();
+    EXPECT_FALSE(wrong_pub.verify());
+
+    // Empty / malformed pub: false, never a throw.
+    Record empty_pub = r;
+    empty_pub.pub.clear();
+    EXPECT_FALSE(empty_pub.verify());
+    Record short_pub = r;
+    short_pub.pub.resize(10);
+    EXPECT_FALSE(short_pub.verify());
 }
 
 // --- DhtNode ---
 
 TEST(DhtNode, StoreLoneNodeStoresLocally)
 {
-    TestNet      net;
-    DhtNode*     a   = net.add(id_with_byte(0, 0x11));
-    const NodeId key = NodeId::from_data(bytes("name"));
-    const Record r   = make_record(key, bytes("descriptor"), 0x5A, 0);
+    TestNet       net;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x11));
+    const NodeId  key   = NodeId::from_data(bytes("name"));
+    const KeyPair owner = KeyPair::generate();
+    const Record  r     = make_record(key, bytes("descriptor"), owner, 0);
     EXPECT_EQ(a->store(r), 0u); // no peers to replicate to
     EXPECT_TRUE(a->has_local(key));
     EXPECT_EQ(a->local_record_count(), 1u);
@@ -422,10 +445,11 @@ TEST(DhtNode, StoreLoneNodeStoresLocally)
 TEST(DhtNode, StoreRejectsExpired)
 {
     TestNet net;
-    net.now          = 1000;
-    DhtNode*     a   = net.add(id_with_byte(0, 0x11));
-    const NodeId key = NodeId::from_data(bytes("k"));
-    const Record r   = make_record(key, bytes("v"), 1, /*expires=*/500); // already expired
+    net.now             = 1000;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x11));
+    const NodeId  key   = NodeId::from_data(bytes("k"));
+    const KeyPair owner = KeyPair::generate();
+    const Record  r     = make_record(key, bytes("v"), owner, /*expires=*/500); // already expired
     EXPECT_EQ(a->store(r), 0u);
     EXPECT_FALSE(a->has_local(key));
     EXPECT_EQ(a->local_record_count(), 0u);
@@ -433,36 +457,78 @@ TEST(DhtNode, StoreRejectsExpired)
 
 TEST(DhtNode, RpcStoreCapsValueSize)
 {
-    TestNet      net;
-    DhtNode*     a   = net.add(id_with_byte(0, 0x11));
-    const NodeId key = NodeId::from_data(bytes("cap-key"));
+    TestNet       net;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x11));
+    const NodeId  key   = NodeId::from_data(bytes("cap-key"));
+    const KeyPair owner = KeyPair::generate();
     // The RPC Store is open to any peer: a value above the cap is rejected
     // (memory-exhaustion protection), a value at the cap is accepted.
-    const Record big = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize + 1, 0x42), 1, 0);
+    const Record big = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize + 1, 0x42), owner, 0);
     EXPECT_FALSE(a->rpc_store(big));
     EXPECT_EQ(a->local_record_count(), 0u);
-    const Record ok = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize, 0x42), 1, 0);
+    const Record ok = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize, 0x42), owner, 0);
     EXPECT_TRUE(a->rpc_store(ok));
     EXPECT_EQ(a->local_record_count(), 1u);
 }
 
 TEST(DhtNode, RpcStoreCapsRecordCount)
 {
-    TestNet  net;
-    DhtNode* a = net.add(id_with_byte(0, 0x11));
+    TestNet       net;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x11));
+    const KeyPair owner = KeyPair::generate(); // one owner for all records (keygen is slow)
     // Fill the store to the cap with distinct keys...
     for (std::size_t i = 0; i < kMaxStoredRecords; i++)
     {
-        const Record r = make_record(NodeId::from_data(bytes("k" + std::to_string(i))), bytes("v"), 1, 0);
+        const Record r =
+                make_record(NodeId::from_data(bytes("k" + std::to_string(i))), bytes("v"), owner, 0);
         ASSERT_TRUE(a->rpc_store(r));
     }
     // ...a new key beyond the cap is rejected, a refresh of an existing key
     // still goes through.
-    const Record extra = make_record(NodeId::from_data(bytes("overflow")), bytes("v"), 1, 0);
+    const Record extra = make_record(NodeId::from_data(bytes("overflow")), bytes("v"), owner, 0);
     EXPECT_FALSE(a->rpc_store(extra));
-    const Record refresh = make_record(NodeId::from_data(bytes("k0")), bytes("v2"), 1, 0);
+    const Record refresh = make_record(NodeId::from_data(bytes("k0")), bytes("v2"), owner, 0);
     EXPECT_TRUE(a->rpc_store(refresh));
     EXPECT_EQ(a->local_record_count(), kMaxStoredRecords);
+}
+
+TEST(DhtNode, RpcStoreRejectsBadSignature)
+{
+    TestNet       net;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x11));
+    const NodeId  key   = NodeId::from_data(bytes("bad-sig"));
+    const KeyPair owner = KeyPair::generate();
+    Record        r     = make_record(key, bytes("v"), owner, 0);
+    r.sig[0] ^= 1; // corrupt the signature
+    EXPECT_FALSE(a->rpc_store(r));
+    EXPECT_EQ(a->local_record_count(), 0u);
+}
+
+TEST(DhtNode, RpcStoreOwnershipFirstWriterWins)
+{
+    TestNet       net;
+    DhtNode*      a        = net.add(id_with_byte(0, 0x11));
+    const NodeId  key      = NodeId::from_data(bytes("owned"));
+    const KeyPair owner    = KeyPair::generate();
+    const KeyPair attacker = KeyPair::generate();
+
+    // The owner writes first: accepted.
+    const Record first = make_record(key, bytes("owner-value"), owner, 0);
+    EXPECT_TRUE(a->rpc_store(first));
+
+    // A refresh by the same owner (same pub): accepted.
+    const Record refresh = make_record(key, bytes("owner-value-2"), owner, 0);
+    EXPECT_TRUE(a->rpc_store(refresh));
+    Record out;
+    ASSERT_TRUE(a->rpc_get(key, out));
+    EXPECT_EQ(out.value, bytes("owner-value-2"));
+
+    // Overwrite by a DIFFERENT owner (different pub, valid self-signature):
+    // rejected — the key belongs to the first writer (audit: no poisoning).
+    const Record hostile = make_record(key, bytes("attacker-value"), attacker, 0);
+    EXPECT_FALSE(a->rpc_store(hostile));
+    ASSERT_TRUE(a->rpc_get(key, out));
+    EXPECT_EQ(out.value, bytes("owner-value-2")); // unchanged
 }
 
 TEST(DhtNode, ReplicationToClosest)
@@ -477,7 +543,8 @@ TEST(DhtNode, ReplicationToClosest)
     connect(n1, n3);
     connect(n2, n3);
 
-    const Record r = make_record(key, bytes("v"), 2, 0);
+    const KeyPair owner = KeyPair::generate();
+    const Record  r     = make_record(key, bytes("v"), owner, 0);
     // n1 stores: candidates {n1,n2,n3} sorted by distance to zero -> n1,n2,n3.
     // k = 2 -> the two closest (n1, n2) get it; n3 does not.
     n1->store(r);
@@ -495,7 +562,8 @@ TEST(DhtNode, LookupFindsRecordFromPeer)
     DhtNode*     querier  = net.add(id_with_byte(0, 0x10));
     querier->add_neighbor(owner_id, owner->local_endpoint()); // querier knows owner; owner does not know querier
 
-    const Record r = make_record(key, bytes("payload"), 4, 0);
+    const KeyPair signer = KeyPair::generate();
+    const Record  r      = make_record(key, bytes("payload"), signer, 0);
     owner->store(r);
     EXPECT_TRUE(owner->has_local(key)); // owner is the only candidate -> stores locally
 
@@ -523,8 +591,9 @@ TEST(DhtNode, LookupSkipsExpiredRecord)
     DhtNode*     querier = net.add(id_with_byte(0, 0xC0));
     querier->add_neighbor(owner->local_id(), owner->local_endpoint());
 
-    net.now        = 1000;
-    const Record r = make_record(key, bytes("v"), 5, /*expires=*/2000);
+    net.now              = 1000;
+    const KeyPair signer = KeyPair::generate();
+    const Record  r      = make_record(key, bytes("v"), signer, /*expires=*/2000);
     owner->store(r); // not yet expired (1000 < 2000)
     EXPECT_TRUE(owner->has_local(key));
 
@@ -568,21 +637,24 @@ TEST(DhtNode, RpcStoreAcceptsAndRejectsExpired)
     DhtNode*     a   = net.add(id_with_byte(0, 0x71));
     const NodeId key = NodeId::from_data(bytes("rpc"));
 
-    const Record fresh = make_record(key, bytes("v"), 6, /*expires=*/2000);
+    const KeyPair owner = KeyPair::generate();
+    const Record  fresh = make_record(key, bytes("v"), owner, /*expires=*/2000);
     EXPECT_TRUE(a->rpc_store(fresh));
     EXPECT_TRUE(a->has_local(key));
 
-    const Record stale = make_record(NodeId::from_data(bytes("stale")), bytes("v"), 7, /*expires=*/500);
+    const Record stale =
+            make_record(NodeId::from_data(bytes("stale")), bytes("v"), owner, /*expires=*/500);
     EXPECT_FALSE(a->rpc_store(stale)); // expired at now = 1000
     EXPECT_FALSE(a->has_local(stale.key));
 }
 
 TEST(DhtNode, RpcGetReturnsLocalRecord)
 {
-    TestNet      net;
-    DhtNode*     a   = net.add(id_with_byte(0, 0x91));
-    const NodeId key = NodeId::from_data(bytes("get-me"));
-    const Record r   = make_record(key, bytes("here"), 8, 0);
+    TestNet       net;
+    DhtNode*      a     = net.add(id_with_byte(0, 0x91));
+    const NodeId  key   = NodeId::from_data(bytes("get-me"));
+    const KeyPair owner = KeyPair::generate();
+    const Record  r     = make_record(key, bytes("here"), owner, 0);
     a->rpc_store(r);
 
     Record out;
@@ -637,8 +709,9 @@ TEST(DhtNode, ConcurrentServingAndRefreshIsRaceFree)
     connect(b, c);
 
     std::atomic<bool> stop{ false };
-    const NodeId      key = id_with_byte(2, 0x08);
-    const Record      rec = make_record(key, bytes("v"), 0x11, /*expires=*/1000000);
+    const NodeId      key   = id_with_byte(2, 0x08);
+    const KeyPair     owner = KeyPair::generate();
+    const Record      rec   = make_record(key, bytes("v"), owner, /*expires=*/1000000);
 
     // Thread 1: serving — mutate/read a's state through the RPC handlers.
     std::thread serving(
@@ -683,8 +756,9 @@ TEST(DhtNode, ReplicateStoredReReplicatesToClosest)
     connect(a, b);
 
     // a holds a record (as if a peer stored it on a); b does not have it yet.
-    const NodeId key = NodeId::from_data(bytes("replicate-me"));
-    const Record rec = make_record(key, bytes("v"), 9, /*expires=*/200000);
+    const NodeId  key   = NodeId::from_data(bytes("replicate-me"));
+    const KeyPair owner = KeyPair::generate();
+    const Record  rec   = make_record(key, bytes("v"), owner, /*expires=*/200000);
     ASSERT_TRUE(a->rpc_store(rec));
     ASSERT_TRUE(a->has_local(key));
     ASSERT_FALSE(b->has_local(key));
@@ -704,11 +778,13 @@ TEST(DhtNode, ReplicateStoredSkipsExpired)
     DhtNode* b = net.add(id_with_byte(0, 0x02), 3);
     connect(a, b);
 
-    const NodeId key = NodeId::from_data(bytes("exp-repl"));
-    const Record rec = make_record(key, bytes("v"), 9, /*expires=*/2000);
+    const NodeId  key   = NodeId::from_data(bytes("exp-repl"));
+    const KeyPair owner = KeyPair::generate();
+    const Record  rec   = make_record(key, bytes("v"), owner, /*expires=*/2000);
     ASSERT_TRUE(a->rpc_store(rec)); // fresh at now = 1000
 
     net.now = 3000; // the record is now expired (2000 <= 3000)
     EXPECT_EQ(a->replicate_stored(), 0u);
     EXPECT_FALSE(b->has_local(key));
+    EXPECT_FALSE(a->has_local(key)); // replication purges the expired record
 }

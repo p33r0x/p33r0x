@@ -117,9 +117,10 @@ dht::Record make_addr_record(const crypto::KeyPair& owner, const ObservedAddr& o
     value.ts     = now_ms;
     dht::Record record;
     record.key = dht::node_id_from_public_key(owner);
+    record.pub = owner.pub_raw();                // the owner's key travels inside the record
     encode_peer_addr_value(value, record.value); // family validated above
     record.expires_at = now_ms + ttl_ms;
-    record.sig        = owner.sign(record.signing_payload());
+    record.sig        = owner.sign(record.signing_payload()); // key||pub||value
     return record;
 }
 
@@ -132,8 +133,18 @@ std::optional<PeerAddrValue> lookup_peer_addr(dht::DhtNode&          node,
     if (!found)
         return std::nullopt;
     const dht::Record& record = *found;
-    if (!record.verify(peer_public))
-        return std::nullopt; // not the owner's record
+    // Ownership binding (audit): the record's signature must be valid under the
+    // pub it carries, that pub must be the expected contact's key (cheap raw
+    // compare — no second signature check), and the key must be the node_id
+    // derived from pub (self-consistency for addr records). A first-writer
+    // attack under the victim's node_id fails the pub compare; an overwrite by
+    // a different key is rejected at the store (rpc_store).
+    if (record.pub != peer_public.pub_raw())
+        return std::nullopt; // not the expected owner's record
+    if (!record.verify())
+        return std::nullopt; // signature does not match the carried pub
+    if (record.key != dht::node_id_from_public_key(record.pub))
+        return std::nullopt; // key/pub mismatch (defense in depth)
     if (record.expired(now_ms))
         return std::nullopt;
     PeerAddrValue value{};

@@ -336,10 +336,24 @@ bool DhtNode::rpc_store(const Record& record)
     // refresh of an existing key is always allowed.
     if (record.value.size() > kMaxRecordValueSize)
         return false;
+    // Ownership (audit): the record must carry a valid signature under its own
+    // pub. An existing key may only be refreshed by the same owner (same pub)
+    // — first-writer-wins — so no peer can destroy or poison someone else's
+    // record with a self-signature. The check runs outside the lock (crypto).
+    if (!record.verify())
+        return false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (!local_store_.contains(record.key) && local_store_.size() >= kMaxStoredRecords)
-            return false;
+        const auto                        it = local_store_.find(record.key);
+        if (it != local_store_.end())
+        {
+            if (it->second.pub != record.pub)
+                return false; // a different owner may not overwrite this key
+        }
+        else if (local_store_.size() >= kMaxStoredRecords)
+        {
+            return false; // new key, store full
+        }
         local_store_[record.key] = record;
     }
     // Operational telemetry (plain English, outside the lock): the local

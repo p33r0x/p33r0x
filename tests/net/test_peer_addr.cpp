@@ -162,27 +162,28 @@ TEST(PeerAddrHost, FromBytesAndInvalidFamily)
 
 TEST(MakeAddrRecord, SignedAndVerifiable)
 {
-    const crypto::KeyPair owner     = crypto::KeyPair::generate();
-    const crypto::KeyPair owner_pub = crypto::KeyPair::public_from_raw(owner.pub_raw());
-    const uint64_t        now       = 555'000;
+    const crypto::KeyPair owner = crypto::KeyPair::generate();
+    const uint64_t        now   = 555'000;
     const dht::Record rec = net::make_addr_record(owner, make_observed(4201), now, net::kPeerAddrTtlMs);
-    // The key is bound to the identity; the deadline is now + ttl.
+    // The key is bound to the identity, the owner's pub travels in the record;
+    // the deadline is now + ttl.
     EXPECT_EQ(rec.key, dht::node_id_from_public_key(owner));
+    EXPECT_EQ(rec.pub, owner.pub_raw());
     EXPECT_EQ(rec.expires_at, now + net::kPeerAddrTtlMs);
-    EXPECT_TRUE(rec.verify(owner_pub));
+    EXPECT_TRUE(rec.verify());
     EXPECT_FALSE(rec.expired(now + net::kPeerAddrTtlMs));
     EXPECT_TRUE(rec.expired(now + net::kPeerAddrTtlMs + 1));
 }
 
 TEST(MakeAddrRecord, TamperBreaksSignatureAndBadFamilyThrows)
 {
-    const crypto::KeyPair owner     = crypto::KeyPair::generate();
-    const crypto::KeyPair owner_pub = crypto::KeyPair::public_from_raw(owner.pub_raw());
-    const dht::Record     rec       = net::make_addr_record(owner, make_observed(4201), 0);
-    // Tampering with the value breaks the signature.
+    const crypto::KeyPair owner = crypto::KeyPair::generate();
+    const dht::Record     rec   = net::make_addr_record(owner, make_observed(4201), 0);
+    // Tampering with the value breaks the signature (verified against the pub
+    // the record carries).
     dht::Record tampered = rec;
     tampered.value[0]    = static_cast<uint8_t>(tampered.value[0] ^ 0xff);
-    EXPECT_FALSE(tampered.verify(owner_pub));
+    EXPECT_FALSE(tampered.verify());
     // An observed address without a family is a programmer error.
     net::ObservedAddr no_family = make_observed(1);
     no_family.family            = 0;

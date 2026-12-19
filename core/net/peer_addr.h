@@ -21,8 +21,9 @@
  *
  * Узел узнаёт свой внешний адрес (addr-echo, addr_echo.h) и публикует его в
  * DHT: ключ = node_id_from_public_key(открытый ключ), значение =
- * PeerAddrValue, подписано владельцем (Record уже подписывает key||value —
- * отравление чужим адресом отсекается проверкой подписи потребителем).
+ * PeerAddrValue, подписано владельцем (Record подписывает key||pub||value и
+ * несёт pub владельца — отравление чужим адресом отсекается проверкой
+ * подписи потребителем и сверкой pub с ключом контакта).
  * TTL по умолчанию 600 с, рефреш — TTL/2 (решение 2026-12-16). При
  * соединении адрес пира ищется по его NodeId; подпись проверяется открытым
  * ключом из контакта.
@@ -32,11 +33,11 @@
  *        (PLAN §5.2, step A).
  *
  * A node learns its external address (addr-echo, addr_echo.h) and publishes
- * it in the DHT: key = node_id_from_public_key(public key), value =
- * PeerAddrValue, signed by the owner (Record already signs key||value —
- * poisoning with someone else's address is defeated by the consumer's
- * signature check). The default TTL is 600 s, the refresh is TTL/2 (decision
- * 2026-12-16). When connecting, the peer's address is looked up by its
+ * DHT: key = node_id_from_public_key(public key), value =
+ * PeerAddrValue, signed by the owner (Record signs key||pub||value and carries
+ * the owner's pub — poisoning with someone else's address is defeated by the
+ * consumer's signature check and the pub-vs-contact-key comparison). The default TTL is 600 s, the
+ * refresh is TTL/2 (decision 2026-12-16). When connecting, the peer's address is looked up by its
  * NodeId; the signature is checked against the public key from the contact.
  * \endif
  */

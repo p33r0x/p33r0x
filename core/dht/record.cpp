@@ -25,6 +25,10 @@ namespace p33r0x::dht
 namespace
 {
 
+// The owner public key on the wire: raw x||y of a 34.10-2012 512-bit key.
+// Local constant: the dht layer does not depend on the protocol module.
+constexpr std::size_t kPubSize = 128;
+
 // Little-endian byte helpers (local to dht; the layer does not depend on
 // the protocol module).
 void push_u32_le(std::vector<uint8_t>& v, uint32_t x)
@@ -61,8 +65,9 @@ std::vector<uint8_t> Record::signing_payload() const
 {
     std::vector<uint8_t> p;
     const auto&          k = key.bytes();
-    p.reserve(NodeId::kSize + value.size());
+    p.reserve(NodeId::kSize + pub.size() + value.size());
     p.insert(p.end(), k.begin(), k.end());
+    p.insert(p.end(), pub.begin(), pub.end());
     p.insert(p.end(), value.begin(), value.end());
     return p;
 }
@@ -70,10 +75,17 @@ std::vector<uint8_t> Record::signing_payload() const
 bool Record::expired(uint64_t now_ms) const
 { return expires_at != 0 && now_ms > expires_at; }
 
-bool Record::verify(const crypto::KeyPair& owner_pub) const
+bool Record::verify() const
 {
+    // The owner public key travels inside the record, so verification needs
+    // no outside knowledge: rebuild the public-only KeyPair from pub and check
+    // the signature over key||pub||value. Any problem (empty/malformed pub,
+    // bad signature) is a false, never a throw.
+    if (pub.size() != kPubSize)
+        return false;
     try
     {
+        const crypto::KeyPair owner_pub = crypto::KeyPair::public_from_raw(pub);
         return owner_pub.verify(signing_payload(), sig);
     }
     catch (const crypto::CryptoError&)
@@ -86,8 +98,9 @@ std::vector<uint8_t> Record::to_wire() const
 {
     const auto&          k = key.bytes();
     std::vector<uint8_t> w;
-    w.reserve(NodeId::kSize + 4 + value.size() + 4 + sig.size() + 8);
+    w.reserve(NodeId::kSize + kPubSize + 4 + value.size() + 4 + sig.size() + 8);
     w.insert(w.end(), k.begin(), k.end());
+    w.insert(w.end(), pub.begin(), pub.end()); // fixed 128 bytes, no length prefix
     push_u32_le(w, static_cast<uint32_t>(value.size()));
     w.insert(w.end(), value.begin(), value.end());
     push_u32_le(w, static_cast<uint32_t>(sig.size()));
@@ -98,24 +111,26 @@ std::vector<uint8_t> Record::to_wire() const
 
 bool Record::from_wire(std::span<const uint8_t> data, Record& out)
 {
-    // Layout: key(32) || value_len(u32 LE) || value || sig_len(u32 LE) ||
-    //         sig || expires_at(u64 LE).
-    constexpr std::size_t kKeyPlusVlen = NodeId::kSize + 4;
-    if (data.size() < kKeyPlusVlen + 4 + 8) // minimum: empty value and sig
+    // Layout: key(32) || pub(128) || value_len(u32 LE) || value ||
+    //         sig_len(u32 LE) || sig || expires_at(u64 LE).
+    constexpr std::size_t kKeyPlusPub = NodeId::kSize + kPubSize;
+    // minimum: key + pub + value_len(4) + sig_len(4) + expires(8), value/sig empty.
+    if (data.size() < kKeyPlusPub + 4 + 4 + 8)
         return false;
     Record                             r;
     std::array<uint8_t, NodeId::kSize> karr{};
     std::copy_n(data.begin(), NodeId::kSize, karr.begin());
     r.key = NodeId::from_bytes(karr);
+    r.pub.assign(data.begin() + NodeId::kSize, data.begin() + kKeyPlusPub);
 
-    const std::size_t vlen = read_u32_le(data.subspan(NodeId::kSize, 4).data());
+    const std::size_t vlen = read_u32_le(data.subspan(kKeyPlusPub, 4).data());
     // value must leave room for sig_len(4) + expires(8).
-    if (vlen > data.size() - (kKeyPlusVlen + 4 + 8))
+    if (vlen > data.size() - (kKeyPlusPub + 4 + 4 + 8))
         return false;
-    const std::span<const uint8_t> value_view = data.subspan(kKeyPlusVlen, vlen);
+    const std::span<const uint8_t> value_view = data.subspan(kKeyPlusPub + 4, vlen);
     r.value.assign(value_view.begin(), value_view.end());
 
-    const std::size_t sig_len_off = kKeyPlusVlen + vlen;
+    const std::size_t sig_len_off = kKeyPlusPub + 4 + vlen;
     const std::size_t slen        = read_u32_le(data.subspan(sig_len_off, 4).data());
     if (slen > data.size() - (sig_len_off + 4 + 8))
         return false;

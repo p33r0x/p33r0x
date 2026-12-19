@@ -60,7 +60,7 @@ public:
 };
 
 /** \if RUSSIAN \brief Версия протокола. \else \brief Protocol version. \endif */
-inline constexpr uint8_t kProtocolVersion = 1;
+inline constexpr uint8_t kProtocolVersion = 2;
 
 /**
  * \if RUSSIAN
@@ -68,16 +68,18 @@ inline constexpr uint8_t kProtocolVersion = 1;
  *
  * Версии ниже — «помечены неподдерживаемыми» (retired): ломющее изменение
  * формата поднимает и kProtocolVersion, и эту границу. Текущая пара
- * (1, 1): принимается только v1.
+ * (2, 2): принимается только v2. v1 отозвана — в записи DHT появился pub
+ * владельца (формат key||pub||value||sig), старый формат не разбирается.
  * \else
  * \brief The minimum supported protocol version.
  *
  * Versions below it are "marked unsupported" (retired): a breaking format
  * change raises both kProtocolVersion and this bound. The current pair
- * (1, 1): only v1 is accepted.
+ * (2, 2): only v2 is accepted. v1 is retired — the DHT record gained the
+ * owner's pub (key||pub||value||sig format); the old format is not parsed.
  * \endif
  */
-inline constexpr uint8_t kMinSupportedProtocolVersion = 1;
+inline constexpr uint8_t kMinSupportedProtocolVersion = 2;
 
 /**
  * \if RUSSIAN
