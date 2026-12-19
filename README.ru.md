@@ -2,6 +2,8 @@
 
 > English version: [README.en.md](README.en.md)
 
+Статус сборки: [![CI](https://github.com/p33r0x/p33r0x/actions/workflows/ci.yml/badge.svg)](https://github.com/p33r0x/p33r0x/actions/workflows/ci.yml)
+
 P2P-мессенджер со сквозным шифрованием на ГОСТ-криптографии и onion-маршрутизацией.
 Без центрального сервера: узлы бывают клиентскими и ретрансляторами. Клиент может
 иметь несколько устройств — они автоматически синхронизируют сообщения.

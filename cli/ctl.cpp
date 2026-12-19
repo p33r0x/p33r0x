@@ -48,6 +48,7 @@
 #include "net/rendezvous.h"
 #include "net/tcp.h"
 #include "net/udp_reliable.h"
+#include "p33r0x_git_hash.h"
 #include "protocol/handshake.h"
 #include "protocol/session.h"
 
@@ -89,11 +90,24 @@ namespace protocol = p33r0x::protocol;
 #    define P33R0X_VERSION "0.0.0" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
+#ifndef P33R0X_GIT_HASH
+#    define P33R0X_GIT_HASH "" // NOLINT(cppcoreguidelines-macro-usage)
+#endif
+
 namespace
 {
 
 // Default identity file (relative to the working directory).
 constexpr const char* kDefaultIdentity = "p33r0x-identity.pem";
+
+// The version string shown at runtime: "0.1.0 (abc1234)" — the project
+// version plus the git identity of the build (empty outside a checkout).
+std::string version_string()
+{
+    if (P33R0X_GIT_HASH[0] == '\0')
+        return P33R0X_VERSION;
+    return std::string(P33R0X_VERSION) + " (" + P33R0X_GIT_HASH + ")";
+}
 
 /**
  * \if RUSSIAN
@@ -914,7 +928,7 @@ int main(int argc, char** argv)
     {
         if (a == "--version" || a == "-V")
         {
-            std::cout << i18n::format(gettext("p33r0x-ctl {0}"), P33R0X_VERSION) << "\n";
+            std::cout << i18n::format(gettext("p33r0x-ctl {0}"), version_string()) << "\n";
             return 0;
         }
         if (a == "--help" || a == "-h")
@@ -928,6 +942,9 @@ int main(int argc, char** argv)
         print_usage();
         return 1;
     }
+
+    // The build identity first: which version this is, without --version.
+    std::cout << i18n::format(gettext("p33r0x-ctl {0}"), version_string()) << "\n";
 
     try
     {

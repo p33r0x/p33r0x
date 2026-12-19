@@ -30,6 +30,7 @@
 #include "bootstrap/bootstrap.h"
 #include "bootstrap/dns_seed.h"
 #include "i18n.h"
+#include "p33r0x_git_hash.h"
 
 #include <chrono>
 #include <cstdint>
@@ -47,8 +48,21 @@ namespace i18n      = p33r0x::i18n;
 #    define P33R0X_VERSION "0.0.0" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
+#ifndef P33R0X_GIT_HASH
+#    define P33R0X_GIT_HASH "" // NOLINT(cppcoreguidelines-macro-usage)
+#endif
+
 namespace
 {
+
+// The version string shown at runtime: "0.1.0 (abc1234)" — the project
+// version plus the git identity of the build (empty outside a checkout).
+std::string version_string()
+{
+    if (P33R0X_GIT_HASH[0] == '\0')
+        return P33R0X_VERSION;
+    return std::string(P33R0X_VERSION) + " (" + P33R0X_GIT_HASH + ")";
+}
 
 struct Options
 {
@@ -157,7 +171,7 @@ int main(int argc, char** argv)
     {
         if (a == "--version" || a == "-V")
         {
-            std::cout << i18n::format(gettext("p33r0x-seedgen {0}"), P33R0X_VERSION) << "\n";
+            std::cout << i18n::format(gettext("p33r0x-seedgen {0}"), version_string()) << "\n";
             return 0;
         }
         if (a == "--help" || a == "-h")

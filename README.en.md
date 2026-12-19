@@ -2,6 +2,8 @@
 
 > Русская версия: [README.ru.md](README.ru.md)
 
+Build status: [![CI](https://github.com/p33r0x/p33r0x/actions/workflows/ci.yml/badge.svg)](https://github.com/p33r0x/p33r0x/actions/workflows/ci.yml)
+
 A P2P messenger with end-to-end encryption on GOST cryptography and onion
 routing. No central server: nodes are either clients or relays. A client can
 have several devices — they synchronize messages automatically. Undelivered

@@ -14,12 +14,32 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://gnu.org>.
 
+# The git build identity (short hash, "-dirty" marker) baked into the three
+# binaries: regenerated on every build and rewritten only when it changes,
+# so a binary can tell exactly which commit it is and the objects rebuild
+# only on new commits. Empty outside a git checkout (tarball builds).
+find_program(P33R0X_GIT git)
+set(P33R0X_GIT_HASH_HEADER "${CMAKE_CURRENT_BINARY_DIR}/p33r0x_git_hash.h")
+add_custom_command(
+    OUTPUT "${P33R0X_GIT_HASH_HEADER}"
+    COMMAND "${CMAKE_COMMAND}"
+            "-DGIT=${P33R0X_GIT}"
+            "-DSRC=${PROJECT_SOURCE_DIR}"
+            "-DOUT=${P33R0X_GIT_HASH_HEADER}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/WriteGitHash.cmake"
+    DEPENDS "${PROJECT_SOURCE_DIR}/cmake/WriteGitHash.cmake"
+    VERBATIM
+    COMMENT "Updating the git build identity")
+add_custom_target(p33r0x_git_hash DEPENDS "${P33R0X_GIT_HASH_HEADER}")
+
 # p33r0x-ctl — the console client (phase 1). Links the shared core library;
 # P33R0X_VERSION is baked in for --version. The source stays ctl.cpp.
 add_executable(p33r0x-ctl ctl.cpp)
 target_link_libraries(p33r0x-ctl PRIVATE p33r0x_core)
 target_compile_definitions(p33r0x-ctl
     PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+add_dependencies(p33r0x-ctl p33r0x_git_hash)
+target_include_directories(p33r0x-ctl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p33r0x-ctl PRIVATE -Wall -Wextra)
@@ -33,6 +53,8 @@ add_executable(p33r0x-seedgen seedgen.cpp)
 target_link_libraries(p33r0x-seedgen PRIVATE p33r0x_core)
 target_compile_definitions(p33r0x-seedgen
     PRIVATE P33R0X_VERSION="${PROJECT_VERSION}")
+add_dependencies(p33r0x-seedgen p33r0x_git_hash)
+target_include_directories(p33r0x-seedgen PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p33r0x-seedgen PRIVATE -Wall -Wextra)
@@ -50,6 +72,8 @@ target_link_libraries(p33r0x-relayd PRIVATE p33r0x_core yaml-cpp::yaml-cpp
 target_compile_definitions(p33r0x-relayd
     PRIVATE P33R0X_VERSION="${PROJECT_VERSION}"
             P33R0X_SYSCONFDIR="${CMAKE_INSTALL_FULL_SYSCONFDIR}")
+add_dependencies(p33r0x-relayd p33r0x_git_hash)
+target_include_directories(p33r0x-relayd PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(p33r0x-relayd PRIVATE -Wall -Wextra)

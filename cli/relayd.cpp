@@ -58,6 +58,7 @@
 #include "net/peer_addr.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
+#include "p33r0x_git_hash.h"
 
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
@@ -94,6 +95,10 @@ namespace logging  = p33r0x::log;
 #    define P33R0X_VERSION "0.0.0" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
+#ifndef P33R0X_GIT_HASH
+#    define P33R0X_GIT_HASH "" // NOLINT(cppcoreguidelines-macro-usage)
+#endif
+
 // The sysconfdir baked in at build time (the default config location).
 #ifndef P33R0X_SYSCONFDIR
 #    define P33R0X_SYSCONFDIR "/etc" // NOLINT(cppcoreguidelines-macro-usage)
@@ -123,6 +128,15 @@ constexpr const char* kDefaultPasswordEnv  = "P33R0X_IDENTITY_PASSWORD";
 
 // Poll interval of the shutdown wait loop, ms.
 constexpr int kShutdownPollMs = 200;
+
+// The version string shown at runtime: "0.1.0 (abc1234)" — the project
+// version plus the git identity of the build (empty outside a checkout).
+std::string version_string()
+{
+    if (P33R0X_GIT_HASH[0] == '\0')
+        return P33R0X_VERSION;
+    return std::string(P33R0X_VERSION) + " (" + P33R0X_GIT_HASH + ")";
+}
 
 // Set by the signal handlers: the main loop stops the servers gracefully.
 // A mutable global is inherent to the signal-handler pattern.
@@ -891,7 +905,7 @@ bool handle_version_help(const std::vector<std::string>& rest, const std::string
     {
         if (a == "--version" || a == "-V")
         {
-            std::cout << i18n::format(gettext("p33r0x-relayd {0}"), P33R0X_VERSION) << "\n";
+            std::cout << i18n::format(gettext("p33r0x-relayd {0}"), version_string()) << "\n";
             return true;
         }
         if (a == "--help" || a == "-h")
@@ -999,7 +1013,7 @@ int main(int argc, char** argv)
         net::RendezvousServer server(cfg.host, cfg.port, sopts);
         // Operational telemetry: plain English (not a user-facing UI string).
         logging::info(std::format("p33r0x-relayd {} rendezvous on {}:{}",
-                                  P33R0X_VERSION,
+                                  version_string(),
                                   display_host(cfg.host),
                                   server.port()));
 
