@@ -101,6 +101,29 @@ namespace
 // Default identity file (relative to the working directory).
 constexpr const char* kDefaultIdentity = "p33r0x-identity.pem";
 
+// Strip terminal-control characters from peer-supplied text before printing
+// (audit): a malicious peer must not be able to emit escape sequences
+// (window titles, OSC 52 clipboard writes) or forge output lines. Newline
+// and tab pass; every other C0/C1 control byte (including NUL and DEL) is
+// dropped. Printable UTF-8 (>= 0xA0) passes.
+std::string sanitize_peer_text(const std::vector<uint8_t>& body)
+{
+    std::string out;
+    out.reserve(body.size());
+    for (const uint8_t b : body)
+    {
+        const bool keep = (b == '\n' || b == '\t') || (b >= 0x20 && (b < 0x7f || b > 0x9f));
+        if (keep)
+            out.push_back(static_cast<char>(b));
+    }
+    return out;
+}
+
+// Handshake I/O timeout, ms: a peer that stalls mid-handshake must not hang
+// the process forever (audit). The session itself then runs without a
+// timeout — idle peers are normal.
+constexpr int kHandshakeTimeoutMs = 30000;
+
 // The version string shown at runtime: "0.1.0 (abc1234)" — the project
 // version plus the git identity of the build (empty outside a checkout).
 std::string version_string()
@@ -313,7 +336,7 @@ void recv_loop(const net::TcpConnection& conn,
         }
         const std::lock_guard<std::mutex> lk(print_mtx);
         if (type == protocol::MessageType::kMsgText)
-            std::cout << i18n::format(gettext("peer: {0}"), std::string(body.begin(), body.end())) << "\n";
+            std::cout << i18n::format(gettext("peer: {0}"), sanitize_peer_text(body)) << "\n";
         else
             std::cout << i18n::format(gettext("(unsupported message type {0}, {1} bytes)"),
                                       static_cast<int>(type),
@@ -431,10 +454,14 @@ int do_listen(Options& opt)
 
     net::TcpConnection conn = listener.accept_one();
     listener.close();
+    // Bound the handshake: a peer that stalls mid-frame must not hang the
+    // process (audit); the session itself then runs without a timeout.
+    conn.set_timeouts(kHandshakeTimeoutMs, kHandshakeTimeoutMs);
 
     protocol::HandshakeInitMsg init;
     if (!protocol::parse_init(conn.recv_frame(), init))
         throw std::runtime_error(gettext("malformed handshake message from peer"));
+    conn.set_timeouts(0, 0);
     // Terminate the "waiting for connection..." line, then report the peer.
     std::cout << "\n" << gettext("peer connected") << "\n";
 
@@ -462,6 +489,9 @@ int do_connect(Options& opt)
               << "\n";
 
     net::TcpConnection conn = net::TcpConnection::connect_to(opt.host, opt.port);
+    // Bound the handshake: a peer that stalls mid-frame must not hang the
+    // process (audit); the session itself then runs without a timeout.
+    conn.set_timeouts(kHandshakeTimeoutMs, kHandshakeTimeoutMs);
 
     const crypto::KeyPair            epk  = crypto::KeyPair::generate();
     const protocol::HandshakeInitMsg init = protocol::create_hs_init(id, epk);
@@ -470,6 +500,7 @@ int do_connect(Options& opt)
     protocol::HandshakeRespMsg resp;
     if (!protocol::parse_resp(conn.recv_frame(), resp))
         throw std::runtime_error(gettext("malformed handshake message from peer"));
+    conn.set_timeouts(0, 0);
 
     const std::vector<uint8_t>  peer_fp = protocol::resp_peer_fingerprint(resp);
     std::vector<uint8_t>        expected;
