@@ -155,11 +155,15 @@ Punch (hole punching through a seed node, PLAN §5.2): both sides run the same
 command with each other's fingerprint — every attempt registers the observed
 UDP address (queried through the very socket that punches), looks the peer up
 in the rendezvous relay, punches, and exchanges a message over the reliable
-UDP channel. `--attempts N` repeats the cycle and prints the success rate (the
-phase-2 acceptance statistic); the exit status is 0 when at least one attempt
-succeeded. The relay and the addr-echo server are required (`--relay`,
+UDP channel. Each attempt retries up to three rounds (a fresh socket and
+registration per round), so a peer registration that lags the lookup does not
+fail the attempt. `--attempts N` repeats the cycle and prints the success rate
+(the phase-2 acceptance statistic); the exit status is 0 when at least one
+attempt succeeded. The relay and the addr-echo server are required (`--relay`,
 `--addr-echo` — no seed is hard-coded); the fingerprint pair filters the
-punches, so there is no trust prompt. Demo (both terminals; the seed node runs
+punches, so there is no trust prompt. The positional argument is the peer's
+fingerprint — the `local identity:` line of `p33r0x-ctl nodeid` (not the
+`node_id:` line). Demo (both terminals; the seed node runs
 `p33r0x-relayd` with `addr_echo.enabled: true`):
 
 ```sh

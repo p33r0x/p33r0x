@@ -656,18 +656,24 @@ Options parse_args(const std::vector<std::string>& args)
 
 /**
  * \if RUSSIAN
- * \brief Одна попытка hole punching (PLAN §5.2): новый UDP-сокет, запрос
- *        наблюдаемого адреса через этот сокет (addr-echo), регистрация на
- *        реле, ожидание регистрации пира, punch-окно и обмен сообщением по
- *        надёжному каналу. Возвращает описание адреса пира; бросает
- *        runtime_error с причиной сбоя (текст для вывода).
+ * \brief Одна попытка hole punching (PLAN §5.2): до трёх раундов — каждый
+ *        это новый UDP-сокет, addr-echo, регистрация, пауза, поиск пира,
+ *        punch-окно и обмен сообщением. Раунд повторяется, если окно истекло
+ *        или сообщение не дошло: регистрация собеседника может отставать от
+ *        нашего поиска (его предыдущий сокет уже закрыт, а в реестре ещё
+ *        лежит его старый адрес). Жёсткие сбои (addr-echo, реле, собеседник
+ *        не зарегистрировался) — исключение сразу. Возвращает описание
+ *        адреса собеседника; бросает runtime_error с причиной сбоя.
  * \else
- * \brief One hole-punching attempt (PLAN §5.2): a fresh UDP socket, an
- *        observed-address query through that socket (addr-echo), relay
- *        registration, waiting for the peer registration, the punch window
- *        and a message exchange over the reliable channel. Returns the peer
- *        address description; throws runtime_error with the failure reason
- *        (output text).
+ * \brief One hole-punching attempt (PLAN §5.2): up to three rounds — each
+ *        is a fresh UDP socket, addr-echo, registration, settle, peer
+ *        lookup, punch window and message exchange. A round is repeated
+ *        when the window expires or the message does not arrive: the peer's
+ *        registration can lag our lookup (its previous socket is already
+ *        closed while the registry still holds its old address). Hard
+ *        failures (addr-echo, relay, the peer never registered) throw
+ *        immediately. Returns the peer address description; throws
+ *        runtime_error with the failure reason.
  * \endif
  */
 std::string punch_attempt(net::RendezvousClient&         client,
@@ -678,64 +684,89 @@ std::string punch_attempt(net::RendezvousClient&         client,
                           uint32_t                       window_ms,
                           uint32_t                       wait_sec)
 {
-    // A fresh socket per attempt: a new NAT mapping and a new registration;
-    // the destructor stops the connection.
-    net::ReliableUdpConnection conn("0.0.0.0", 0);
+    // Rounds of (fresh socket -> register -> lookup -> punch): two sides
+    // running in phase can both look up while the other's fresh registration
+    // has not landed yet, punching towards the previous (closed) socket —
+    // the round then retries with a fresh registration.
+    constexpr uint32_t kPunchRounds = 3;
+    // Settle delay after our registration, before the lookup: lets an
+    // in-phase peer register its fresh address first.
+    constexpr uint32_t kSettleMs = 1000;
 
-    // 1. The observed UDP address through the punching socket: the NAT
-    //    mapping this exact socket gets is what the peer must punch towards.
-    net::ObservedAddr observed;
-    if (!net::query_observed_addr_on(conn.socket(), echo_host, echo_port, 3000, observed))
-        throw std::runtime_error(
-                i18n::format(gettext("addr-echo query failed ({0}:{1})"), echo_host, echo_port));
-
-    // 2. Register the fingerprint + the observed address with the relay.
-    std::string obs_host;
-    uint16_t    obs_port = 0;
-    if (!client.register_peer(own_fp, &observed, obs_host, obs_port, 5000))
-        throw std::runtime_error(gettext("relay registration failed"));
-
-    // 3. Wait for the peer's registration (both sides race).
-    net::RendezvousInfo info;
-    uint32_t            waited_ms = 0;
-    while (waited_ms < wait_sec * 1000)
+    std::string last_reason;
+    for (uint32_t round = 1; round <= kPunchRounds; round++)
     {
-        const std::optional<net::RendezvousInfo> got = client.request_addr(peer_fp, 1000);
-        if (got.has_value() && got->found)
+        // A fresh socket per round: a new NAT mapping and a new registration;
+        // the destructor stops the connection.
+        net::ReliableUdpConnection conn("0.0.0.0", 0);
+
+        // 1. The observed UDP address through the punching socket: the NAT
+        //    mapping this exact socket gets is what the peer must punch
+        //    towards.
+        net::ObservedAddr observed;
+        if (!net::query_observed_addr_on(conn.socket(), echo_host, echo_port, 3000, observed))
+            throw std::runtime_error(
+                    i18n::format(gettext("addr-echo query failed ({0}:{1})"), echo_host, echo_port));
+
+        // 2. Register the fingerprint + the observed address with the relay.
+        std::string obs_host;
+        uint16_t    obs_port = 0;
+        if (!client.register_peer(own_fp, &observed, obs_host, obs_port, 5000))
+            throw std::runtime_error(gettext("relay registration failed"));
+
+        // 3. Settle, then wait for the peer's registration (both sides race).
+        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs));
+        net::RendezvousInfo info;
+        uint32_t            waited_ms = 0;
+        while (waited_ms < wait_sec * 1000)
         {
-            info = *got;
-            break;
+            const std::optional<net::RendezvousInfo> got = client.request_addr(peer_fp, 1000);
+            if (got.has_value() && got->found)
+            {
+                info = *got;
+                break;
+            }
+            waited_ms += 1000;
         }
-        waited_ms += 1000;
+        if (!info.found)
+            throw std::runtime_error(
+                    i18n::format(gettext("the peer did not register within {0} s"), wait_sec));
+        if (!info.has_udp)
+            throw std::runtime_error(gettext("the peer has no UDP address registered"));
+        const std::string peer_host = addr_to_host(info.udp_family, info.udp_addr);
+        if (peer_host.empty())
+            throw std::runtime_error(gettext("the peer address did not parse"));
+        const std::string peer_desc = peer_host + ":" + std::to_string(info.udp_port);
+
+        // 4. Punch: the window thread sends punch datagrams to the peer's
+        //    observed address and answers the peer's (the fingerprint filter
+        //    is the PunchOptions pair).
+        net::PunchOptions po;
+        po.own_fp    = own_fp;
+        po.peer_fp   = peer_fp;
+        po.window_ms = window_ms;
+        conn.connect(peer_host, info.udp_port, &po);
+        const net::PunchState st = conn.wait_punched(window_ms + 2000);
+
+        // 5. Exchange a message over the punched channel.
+        std::string exchange_error;
+        if (st == net::PunchState::Punched)
+        {
+            const std::vector<uint8_t> hello{ 'p', '3', '3', 'r', '0', 'x' };
+            conn.send(hello);
+            std::vector<uint8_t> got;
+            if (!conn.recv(got, 5000))
+                exchange_error = gettext("no message from the peer");
+        }
+        if (st == net::PunchState::Punched && exchange_error.empty())
+            return peer_desc;
+
+        // The round failed (the window expired, or the message did not
+        // arrive): retry with a fresh registration.
+        last_reason = (st == net::PunchState::Punched) ? exchange_error : punch_state_name(st);
     }
-    if (!info.found)
-        throw std::runtime_error(i18n::format(gettext("the peer did not register within {0} s"), wait_sec));
-    if (!info.has_udp)
-        throw std::runtime_error(gettext("the peer has no UDP address registered"));
-    const std::string peer_host = addr_to_host(info.udp_family, info.udp_addr);
-    if (peer_host.empty())
-        throw std::runtime_error(gettext("the peer address did not parse"));
-    const std::string peer_desc = peer_host + ":" + std::to_string(info.udp_port);
-
-    // 4. Punch: the window thread sends punch datagrams to the peer's
-    //    observed address and answers the peer's (the fingerprint filter is
-    //    the PunchOptions pair).
-    net::PunchOptions po;
-    po.own_fp    = own_fp;
-    po.peer_fp   = peer_fp;
-    po.window_ms = window_ms;
-    conn.connect(peer_host, info.udp_port, &po);
-    const net::PunchState st = conn.wait_punched(window_ms + 2000);
-    if (st != net::PunchState::Punched)
-        throw std::runtime_error(i18n::format(gettext("punch failed: {0}"), punch_state_name(st)));
-
-    // 5. Exchange a message over the punched channel.
-    const std::vector<uint8_t> hello{ 'p', '3', '3', 'r', '0', 'x' };
-    conn.send(hello);
-    std::vector<uint8_t> got;
-    if (!conn.recv(got, 5000))
-        throw std::runtime_error(gettext("no message from the peer"));
-    return peer_desc;
+    throw std::runtime_error(
+            i18n::format(gettext("punch failed after {0} rounds: {1}"), kPunchRounds, last_reason));
 }
 
 // punch mode: hole punching through a rendezvous relay and an addr-echo
@@ -773,13 +804,9 @@ int do_punch(Options& opt)
               << "\n";
 
     // One relay client for the whole run; every attempt re-registers the
-    // fresh observed address (the relay keys on the fingerprint).
+    // fresh observed address (the relay keys on the fingerprint). The
+    // constructor connects synchronously (NetError on failure).
     net::RendezvousClient client(relay_host, relay_port);
-    for (int waited_ms = 0; !client.connected() && waited_ms < 5000; waited_ms += 50)
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    if (!client.connected())
-        throw std::runtime_error(i18n::format(
-                gettext("cannot connect to the relay {0}:{1}"), relay_host, relay_port));
 
     uint32_t succeeded = 0;
     for (uint32_t attempt = 1; attempt <= opt.attempts; attempt++)

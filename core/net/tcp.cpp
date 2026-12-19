@@ -163,7 +163,8 @@ TcpConnection TcpConnection::connect_to(const std::string& host, uint16_t port)
         last_errno = errno;
         ::close(fd);
     }
-    throw NetError(i18n::format(gettext("cannot connect to {0}: {1}"), host, std::strerror(last_errno)));
+    throw NetError(i18n::format(
+            gettext("cannot connect to {0}:{1}: {2}"), host, port, std::strerror(last_errno)));
 }
 
 TcpConnection::TcpConnection(int fd) : fd_(fd) {}
