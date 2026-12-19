@@ -165,8 +165,13 @@ attempt succeeded. The relay and the addr-echo server are required (`--relay`,
 `--addr-echo` — no seed is hard-coded); the fingerprint pair filters the
 punches, so there is no trust prompt. The positional argument is the peer's
 fingerprint — the `local identity:` line of `p33r0x-ctl nodeid` (not the
-`node_id:` line). Demo (both terminals; the seed node runs
-`p33r0x-relayd` with `addr_echo.enabled: true`):
+`node_id:` line). `--nat-probe HOST:PORT` classifies the NAT through a
+second addr-echo endpoint (e.g. a second `p33r0x-relayd` instance with
+`addr_echo.enabled: true` on another port of the seed host; the first
+endpoint is `--addr-echo`) and prints the verdict (`cone`/`symmetric`/
+`unknown`) after a failed attempt — `symmetric` means a direct punch was
+never going to work (relay fallback, PLAN §5.6). Demo (both terminals; the
+seed node runs `p33r0x-relayd` with `addr_echo.enabled: true`):
 
 ```sh
 # terminal 1 — identity A (p33r0x-ctl nodeid --identity a.pem prints its fingerprint)

@@ -45,6 +45,7 @@
 #include "identity/contacts.h"
 #include "identity/keystore.h"
 #include "net/addr_echo.h"
+#include "net/nat_probe.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
 #include "net/udp_reliable.h"
@@ -150,6 +151,8 @@ struct Options
     uint32_t window_ms = 3000;
     /** \if RUSSIAN \brief Секунды ожидания регистрации пира (--wait). \else \brief Seconds to wait for the peer registration (--wait). \endif */
     uint32_t wait_sec = 10;
+    /** \if RUSSIAN \brief Второй эндпоинт addr-echo для классификации NAT (--nat-probe; необязательно). \else \brief The second addr-echo endpoint for the NAT classification (--nat-probe; optional). \endif */
+    std::string nat_probe;
 };
 
 // Read one line from stdin byte-by-byte (no std::cin buffering, so the same
@@ -557,6 +560,40 @@ uint32_t jitter_ms()
     return std::uniform_int_distribution<uint32_t>(0, 500)(rng);
 }
 
+// The NatMapping name for an output line (a technical token, not translated).
+const char* nat_name(net::NatMapping m)
+{
+    switch (m)
+    {
+        case net::NatMapping::Unknown: return "unknown";
+        case net::NatMapping::Cone: return "cone";
+        case net::NatMapping::Symmetric: return "symmetric";
+    }
+    return "unknown";
+}
+
+// Classify the NAT through a second addr-echo endpoint on the punching
+// socket: the endpoint must speak addr-echo (e.g. a second relayd instance
+// on the seed host). A dead or empty endpoint degrades to Unknown — a
+// diagnostic must never fail the attempt.
+net::NatMapping nat_probe(const net::UdpSocket&    sock,
+                          const std::string&       probe_host,
+                          uint16_t                 probe_port,
+                          const net::ObservedAddr& first)
+{
+    if (probe_host.empty())
+        return net::NatMapping::Unknown;
+    net::ObservedAddr second;
+    try
+    {
+        static_cast<void>(net::query_observed_addr_on(sock, probe_host, probe_port, 3000, second));
+    }
+    catch (const std::exception&) // NOLINT(bugprone-empty-catch)
+    {
+    }
+    return net::classify_mapping(first, second);
+}
+
 /**
  * \if RUSSIAN
  * \brief Проверить режим и его позиционные аргументы; заполнить Options.
@@ -668,6 +705,10 @@ Options parse_args(const std::vector<std::string>& args)
         {
             o.wait_sec = parse_bounded(value("--wait"), 1, 300, "--wait");
         }
+        else if (a == "--nat-probe")
+        {
+            o.nat_probe = value("--nat-probe");
+        }
         else
         {
             pos.push_back(a);
@@ -688,6 +729,9 @@ Options parse_args(const std::vector<std::string>& args)
  *        лежит его старый адрес). Жёсткие сбои (addr-echo, реле, собеседник
  *        не зарегистрировался) — исключение сразу. Возвращает описание
  *        адреса собеседника; бросает runtime_error с причиной сбоя.
+ *        Опционально (непустой `probe_host` — --nat-probe) классифицирует
+ *        NAT через второй эндпоинт addr-echo тем же сокетом: вердикт
+ *        записывается в `nat`.
  * \else
  * \brief One hole-punching attempt (PLAN §5.2): up to three rounds — each
  *        is a fresh UDP socket, addr-echo, registration, settle, peer
@@ -697,7 +741,10 @@ Options parse_args(const std::vector<std::string>& args)
  *        closed while the registry still holds its old address). Hard
  *        failures (addr-echo, relay, the peer never registered) throw
  *        immediately. Returns the peer address description; throws
- *        runtime_error with the failure reason.
+ *        runtime_error with the failure reason. Optionally (a non-empty
+ *        `probe_host` — --nat-probe) classifies the NAT through a second
+ *        addr-echo endpoint on the same socket: the verdict is written to
+ *        `nat`.
  * \endif
  */
 std::string punch_attempt(net::RendezvousClient&         client,
@@ -706,7 +753,10 @@ std::string punch_attempt(net::RendezvousClient&         client,
                           const std::string&             echo_host,
                           uint16_t                       echo_port,
                           uint32_t                       window_ms,
-                          uint32_t                       wait_sec)
+                          uint32_t                       wait_sec,
+                          const std::string&             probe_host,
+                          uint16_t                       probe_port,
+                          net::NatMapping&               nat)
 {
     // Rounds of (fresh socket -> register -> lookup -> punch): two sides
     // running in phase can both look up while the other's fresh registration
@@ -731,6 +781,9 @@ std::string punch_attempt(net::RendezvousClient&         client,
         if (!net::query_observed_addr_on(conn.socket(), echo_host, echo_port, 3000, observed))
             throw std::runtime_error(
                     i18n::format(gettext("addr-echo query failed ({0}:{1})"), echo_host, echo_port));
+
+        // Optional NAT classification through the same socket (diagnostic).
+        nat = nat_probe(conn.socket(), probe_host, probe_port, observed);
 
         // 2. Register the fingerprint + the observed address with the relay.
         std::string obs_host;
@@ -822,6 +875,14 @@ int do_punch(Options& opt)
 
     const auto [relay_host, relay_port] = parse_host_port(opt.relay, "--relay");
     const auto [echo_host, echo_port]   = parse_host_port(opt.addr_echo, "--addr-echo");
+    std::string probe_host;
+    uint16_t    probe_port = 0;
+    if (!opt.nat_probe.empty())
+    {
+        const auto probe = parse_host_port(opt.nat_probe, "--nat-probe");
+        probe_host       = probe.first;
+        probe_port       = probe.second;
+    }
     std::cout << i18n::format(
             gettext("relay: {0}:{1}, addr-echo: {2}:{3}"), relay_host, relay_port, echo_host, echo_port)
               << "\n";
@@ -836,12 +897,13 @@ int do_punch(Options& opt)
     uint32_t succeeded = 0;
     for (uint32_t attempt = 1; attempt <= opt.attempts; attempt++)
     {
-        std::string failure;
-        std::string peer_desc;
+        std::string     failure;
+        std::string     peer_desc;
+        net::NatMapping nat = net::NatMapping::Unknown;
         try
         {
             peer_desc = punch_attempt(
-                    client, own_fp, peer_fp, echo_host, echo_port, opt.window_ms, opt.wait_sec);
+                    client, own_fp, peer_fp, echo_host, echo_port, opt.window_ms, opt.wait_sec, probe_host, probe_port, nat);
         }
         catch (const std::exception& e)
         {
@@ -856,6 +918,10 @@ int do_punch(Options& opt)
         else
         {
             std::cout << i18n::format(gettext("attempt {0}: failed - {1}"), attempt, failure) << "\n";
+            // The NAT verdict explains the failure: "symmetric" means a
+            // direct punch was never going to work (relay fallback, PLAN §5.6).
+            if (!probe_host.empty())
+                std::cout << i18n::format(gettext("NAT: {0}"), nat_name(nat)) << "\n";
         }
         if (attempt < opt.attempts)
             // Pause (+ jitter): decorrelates the two sides' attempt cycles.
@@ -897,6 +963,8 @@ void print_usage()
             "  --window MS         punch window in ms, 200..60000 (default: 3000)\n"
             "  --wait SEC          seconds to wait for the peer registration, 1..300 (default: "
             "10)\n"
+            "  --nat-probe HOST:PORT  second addr-echo endpoint: classify the NAT\n"
+            "                        (cone/symmetric); printed after failures\n"
             "  --catalog-dir DIR   locale catalog directory (development runs)\n")
               << "\n";
 }

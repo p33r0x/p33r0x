@@ -421,6 +421,9 @@ Roles (a node can perform several):
   as a whole (it only knows its own stretch of the chain) — this is a key property, verified
   by tests (§10).
 - Reputation/contribution accounting — Phase 7+ (not v1).
+- Infrastructure idea: a list of active nodes on the seed subdomain
+  (seed.p33r0x.io) — a human-readable snapshot of the seed/relay nodes that
+  are actually running.
 
 ### 5.4 Onion routing — a GOST variant (Sphinx-like)
 
@@ -715,7 +718,9 @@ A separate document `docs/THREAT_MODEL.md` — in Phase 1 (detailed, with diagra
 | **6. Qt Linux client** | GUI §8.6, tray, keyring, packaging | a working messenger on Linux, all §8.6 scenarios |
 | **7. Android + hardening** | Qt Android, foreground service, fuzzing, ratchet (opt.), cover traffic (opt.), audit | APK in F-Droid format; audit report; v1.0 |
 
-In parallel: `docs/` (THREAT_MODEL, PROTOCOL spec, RELAY operation guide), CI from Phase 1.
+In parallel: `docs/` (THREAT_MODEL, PROTOCOL spec, RELAY operation guide) —
+queued; CI is up: GitHub Actions for core and the bot (preset matrix, tests,
+docs), pkgcheck for the overlay.
 
 Approximate duration — **[decide]** after the team's estimate; the order of phases
 is mandatory (each builds on the previous one), within a phase — it parallelizes.
@@ -744,7 +749,8 @@ in `docs/RISKS.en.md`. Below — a brief summary.
 ## 13. Open questions (decisions needed)
 
 1. ~~**GOST library**~~ — decided by the review results: only gost-engine covers the full suite; integration option A/B — finalized in Phase 0 (see §3.2, RISKS.en.md).
-2. **34.10 curve**: 256 or 512 bits? (rec. 512 — headroom, signature 128 B)
+2. ~~**34.10 curve**~~ — decided: **512 bits** (implemented; the fingerprint
+   is bound to the crypto suite, VERSIONING §6.1).
 3. ~~**Project license**~~ — decided: **GPL-3.0**.
 4. ~~**Groups in v1**~~ — decided: **groups in v1** (basic, up to ~32 participants).
 5. ~~**Default TTL**~~ — decided: **7 days**.
@@ -753,7 +759,8 @@ in `docs/RISKS.en.md`. Below — a brief summary.
 7. **GUI**: QML vs Widgets.
 8. **Name anti-squatting**: PoW / whitelist / nothing.
 9. **Relays**: only "help the network from the client" or a separate popular daemon for enthusiasts (rec. both).
-10. **Repository/brand name** fixed (p33r0x)? Domain/website — needed?
+10. ~~**Repository/brand name**~~ — decided: **p33r0x**; the domains are live:
+    p33r0x.io (site), p33r0x.dev (docs), seed.p33r0x.io (seed node).
 11. **PQ algorithms for v2** (when the time comes; not fixed in advance —
     docs/VERSIONING.en.md §3): which KEM/signatures to choose — international candidates
     (ML-KEM, ML-DSA, FIPS 203/204) are listed only as examples; PQ-GOST variants
