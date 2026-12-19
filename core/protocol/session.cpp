@@ -135,7 +135,11 @@ std::vector<uint8_t> Session::open(std::span<const uint8_t> wire, MessageType& t
 
     const uint32_t ct_len = detail::read_u32_le(p + off);
     off += 4;
-    if (wire.size() < off + ct_len + kTagSize)
+    // Width-independent bound check (audit): `ct_len > wire.size() - off -
+    // kTagSize` avoids the 32-bit wrap of `off + ct_len + kTagSize`. The
+    // minimum-size check above guarantees wire.size() >= off + kTagSize here,
+    // so the subtraction cannot underflow.
+    if (ct_len > wire.size() - off - kTagSize)
         throw ProtocolError(gettext("session: truncated sealed data"));
     const std::vector<uint8_t> sealed(p + off, p + off + ct_len + kTagSize);
 

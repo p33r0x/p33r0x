@@ -236,6 +236,11 @@ private:
  * молчащий пир не задерживает остальные соединения (аудит M3). Останавливается
  * через stop() (атомарный флаг + пробное соединение, разблокирующее accept);
  * run() перед возвратом дожидаётся всех потоков соединений.
+ *
+ * Поток, в котором работает run(), принадлежит вызывающей стороне: перед
+ * уничтожением сервера вызовите stop() и дождитесь потока. Деструктор не
+ * присоединяет поток (он не член класса), поэтому уничтожение сервера во
+ * время выполнения run() — use-after-free.
  * \else
  * \brief A DHT transport server: serves one DhtNode over TCP.
  *
@@ -248,6 +253,11 @@ private:
  * hold up the other connections (audit M3). Stopped via stop() (an atomic
  * flag + a probe connection that unblocks accept); run() joins all
  * connection threads before returning.
+ *
+ * The thread running run() is owned by the caller: call stop() and join it
+ * before destroying the server. The destructor does not join (it cannot — the
+ * thread is not a member), so destroying a server while run() is still
+ * executing is a use-after-free.
  * \endif
  */
 class DhtTcpServer

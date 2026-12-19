@@ -724,7 +724,15 @@ crypto::KeyPair load_identity(const IdentityConfig& icfg)
         throw std::runtime_error(i18n::format(gettext("identity file not found: {0}"), icfg.path));
     }
     if (identity::is_encrypted_container(icfg.path))
-        return identity::load_key(icfg.path, identity_password(icfg));
+    {
+        // Audit: wipe the password after use — a heap copy that survives until
+        // process exit would be readable in a core dump / swap / hibernation
+        // image. The environment variable itself is not ours to cleanse.
+        std::string     password = identity_password(icfg);
+        crypto::KeyPair kp       = identity::load_key(icfg.path, password);
+        crypto::secure_zeroize(password);
+        return kp;
+    }
     return identity::load_key(icfg.path, "");
 }
 

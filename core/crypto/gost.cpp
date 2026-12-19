@@ -363,6 +363,12 @@ std::vector<uint8_t> pbkdf2_streebog(std::string_view         password,
         okm.insert(okm.end(), t.begin(), t.end());
     }
     okm.resize(outlen);
+    // Audit: wipe the password-derived working buffers before they die by
+    // normal destructor (the password itself is the caller's string_view and
+    // stays the caller's responsibility).
+    secure_zeroize(u);
+    secure_zeroize(t);
+    secure_zeroize(block);
     return okm;
 }
 

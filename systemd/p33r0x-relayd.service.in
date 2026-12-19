@@ -45,10 +45,26 @@ SyslogIdentifier=p33r0x-relayd
 EnvironmentFile=-/etc/p33r0x/relayd.env
 Restart=on-failure
 RestartSec=5s
-# Hardening.
+# Hardening. The daemon is unprivileged (ports > 1024, no capabilities);
+# UMask=0077 keeps any file it creates (e.g. a rotating log sink) owner-only.
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryDenyWriteExecute=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+# Optional after testing on the target host: SystemCallFilter=@system-service,
+# RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX, ProtectSystem=strict (with
+# ReadWritePaths= for a file log sink). PrivateDevices is NOT safe here: it
+# hides /dev/log, breaking the syslog logging sink.
 
 [Install]
 WantedBy=multi-user.target
