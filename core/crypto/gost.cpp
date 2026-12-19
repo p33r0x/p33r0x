@@ -351,7 +351,9 @@ std::vector<uint8_t> pbkdf2_streebog(std::string_view         password,
         block.push_back((uint8_t)l);
         u = hmac_streebog512(pw_span, block);
         std::fill(t.begin(), t.end(), 0);
-        for (uint32_t j = 1; j <= iterations; j++)
+        // j is 64-bit: iterations may be UINT32_MAX, where a 32-bit counter
+        // would wrap to 0 and loop forever (audit).
+        for (uint64_t j = 1; j <= iterations; j++)
         {
             if (j > 1)
                 u = hmac_streebog512(pw_span, u);

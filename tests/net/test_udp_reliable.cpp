@@ -329,6 +329,28 @@ TEST(ReliableUdpConnection, ConnectTwiceThrows)
     EXPECT_THROW(a.connect("127.0.0.1", b.local_port()), std::logic_error);
 }
 
+TEST(ReliableArq, DeliveredQueueIsCapped)
+{
+    net::ReliableArq arq(100);
+    // Feed the cap worth of in-order DATA packets: all delivered and acked.
+    for (uint32_t seq = 1; seq <= static_cast<uint32_t>(net::kMaxDeliveredEntries); seq++)
+    {
+        net::ReliablePacket rp;
+        ASSERT_TRUE(net::decode_reliable_packet(net::encode_reliable_data(seq, bytes("x")), rp));
+        EXPECT_FALSE(arq.process_received(rp).empty()); // acked
+    }
+    // Queue full: the next in-order packet is dropped WITHOUT an ack — the
+    // peer retransmits once the application drains the queue (audit).
+    net::ReliablePacket rp;
+    ASSERT_TRUE(net::decode_reliable_packet(
+            net::encode_reliable_data(static_cast<uint32_t>(net::kMaxDeliveredEntries) + 1, bytes("x")), rp));
+    EXPECT_TRUE(arq.process_received(rp).empty());
+    // Draining one slot accepts it again.
+    std::vector<uint8_t> out;
+    ASSERT_TRUE(arq.pop_delivered(out));
+    EXPECT_FALSE(arq.process_received(rp).empty());
+}
+
 // --- Hole punching (PLAN §5.2) ---
 
 namespace

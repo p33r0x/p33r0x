@@ -18,9 +18,13 @@
 
 #include "i18n.h"
 
+#include <unistd.h>
+
 #include <array>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -41,10 +45,15 @@ struct WipeOnExit
 
 constexpr std::string_view kMagic               = "P33R0XKEY\x01"; // 10 bytes
 constexpr uint8_t          kKdfIdPbkdf2Streebog = 1;
-constexpr size_t           kSaltSize            = 16;
-constexpr size_t           kNonceSize           = 16;
-constexpr size_t           kHeaderSize = kMagic.size() + 1 + 8 + kSaltSize + kNonceSize; // 51
-constexpr size_t           kTagSize    = 32;
+// Cap on the PBKDF2 iteration count accepted from a container (audit —
+// DoS): the default is 200k (~0.1 s); 2^24 keeps the worst-case load time
+// within a few seconds while leaving ~100x headroom for KDF growth. A
+// hostile container with a huge count used to hang load_key for hours.
+constexpr uint64_t kMaxIterations = 1ull << 24;
+constexpr size_t   kSaltSize      = 16;
+constexpr size_t   kNonceSize     = 16;
+constexpr size_t   kHeaderSize    = kMagic.size() + 1 + 8 + kSaltSize + kNonceSize; // 51
+constexpr size_t   kTagSize       = 32;
 
 std::vector<uint8_t> read_file(const std::string& path)
 {
@@ -56,20 +65,36 @@ std::vector<uint8_t> read_file(const std::string& path)
 
 void write_file_private(const std::string& path, const std::vector<uint8_t>& data)
 {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f)
+    // Audit: write through a temporary file in the same directory and rename
+    // it atomically. mkstemp creates the file 0600 with O_EXCL (no symlink
+    // following, no world-readable window before a later chmod); rename(2)
+    // replaces the target even when it is a symlink. The previous code
+    // truncated the target in place with the default permissions and chmodded
+    // afterwards — a symlink/TOCTOU race plus a 0644 window for the key.
+    std::string       tmpl = path + ".tmp.XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    const int fd = ::mkstemp(buf.data());
+    if (fd < 0)
         throw IdentityError(i18n::format(gettext("keystore: cannot write file: {0}"), path));
-    f.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-    f.close();
-    if (!f)
-        throw IdentityError(i18n::format(gettext("keystore: write error: {0}"), path));
-    // The key file is owner-only (silently skipped on filesystems without
-    // permission support).
-    std::error_code ec;
-    std::filesystem::permissions(path,
-                                 std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::replace,
-                                 ec);
+    std::size_t written = 0;
+    while (written < data.size())
+    {
+        const ssize_t n = ::write(fd, data.data() + written, data.size() - written);
+        if (n > 0)
+            written += static_cast<std::size_t>(n);
+        else if (n < 0 && errno != EINTR)
+            break;
+    }
+    const bool wrote_all = (written == data.size());
+    if (wrote_all)
+        static_cast<void>(::fsync(fd)); // best effort: durability, not correctness
+    ::close(fd);
+    if (!wrote_all || ::rename(buf.data(), path.c_str()) != 0)
+    {
+        ::unlink(buf.data());
+        throw IdentityError(i18n::format(gettext("keystore: cannot write file: {0}"), path));
+    }
 }
 
 void push_u64_le(std::vector<uint8_t>& v, uint64_t x)
@@ -157,7 +182,7 @@ crypto::KeyPair load_key(const std::string& path, std::string_view password)
         throw IdentityError(i18n::format(gettext("keystore: unknown kdf_id in container: {0}"), path));
 
     const uint64_t iterations = read_u64_le(data.data() + kMagic.size() + 1);
-    if (iterations == 0 || iterations > UINT32_MAX)
+    if (iterations == 0 || iterations > kMaxIterations)
         throw IdentityError(i18n::format(gettext("keystore: invalid iteration count: {0}"), path));
 
     const uint8_t*       salt  = data.data() + kMagic.size() + 1 + 8;

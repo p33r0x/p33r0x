@@ -115,6 +115,25 @@ inline constexpr std::size_t kMaxOooEntries = 512;
 
 /**
  * \if RUSSIAN
+ * \brief Максимум доставленных сообщений в очереди приёма ARQ.
+ *        Защита от неаутентифицированного исчерпания памяти (та же модель,
+ *        что и kMaxOooEntries): при полной очереди DATA отбрасывается без
+ *        ack, и пир ретранслирует их, когда приложение опустошит очередь
+ *        (recv()). Без капа атакующий, знающий порт ARQ, безгранично растит
+ *        очередь потоком последовательных DATA.
+ * \else
+ * \brief The maximum number of delivered messages in the ARQ receive queue.
+ *        Unauthenticated memory-exhaustion protection (the same model as
+ *        kMaxOooEntries): when the queue is full, DATA is dropped without an
+ *        ack and the peer retransmits once the application drains the queue
+ *        (recv()). Without the cap an attacker who knows the ARQ port grows
+ *        the queue without bound with a stream of sequential DATA.
+ * \endif
+ */
+inline constexpr std::size_t kMaxDeliveredEntries = 1024;
+
+/**
+ * \if RUSSIAN
  * \brief Таймаут ретрансмиссии по умолчанию, мс: через это время после
  *        отправки DATA без ack пакет ретранслируется.
  * \else

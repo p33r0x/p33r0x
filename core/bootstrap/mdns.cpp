@@ -16,6 +16,7 @@
 
 #include "bootstrap/mdns.h"
 
+#include "bootstrap/bootstrap.h"
 #include "dht/endpoint.h"
 #include "dht/node_id.h"
 #include "net/tcp.h"
@@ -221,7 +222,13 @@ bool decode_mdns_message(std::span<const uint8_t> data, MdnsMessage& out)
     ++off;
     if (data.size() < off + host_len + 2)
         return false;
-    contact.endpoint.host.assign(reinterpret_cast<const char*>(data.subspan(off, host_len).data()), host_len);
+    // Validate the host (audit M4 model, shared validator): the announce
+    // comes from the LAN, and the host is echoed to every querier.
+    const std::string_view host_view(
+            reinterpret_cast<const char*>(data.subspan(off, host_len).data()), host_len);
+    if (!valid_host_token(host_view))
+        return false;
+    contact.endpoint.host.assign(host_view.begin(), host_view.end());
     off += host_len;
     contact.endpoint.port =
             static_cast<uint16_t>(data[off] | (static_cast<uint16_t>(data[off + 1]) << 8));

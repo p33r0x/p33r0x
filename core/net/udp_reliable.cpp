@@ -185,6 +185,12 @@ std::vector<uint8_t> ReliableArq::process_received(const ReliablePacket& pkt)
         // vector for unbounded buffering / OOM. Do not buffer, do not ack.
         if (pkt.payload.size() > kMaxReliablePayload)
             return {};
+        // Cap the delivered queue (unauthenticated memory-exhaustion
+        // protection, the same model as kMaxOooEntries): when full, drop the
+        // packet WITHOUT an ack so the peer retransmits once the application
+        // drains the queue via recv().
+        if (delivered_.size() >= kMaxDeliveredEntries)
+            return {};
         // Always acknowledge — even a duplicate or an out-of-order one — so the
         // peer stops retransmitting it. Non-const so `return reply;` moves it
         // (C++20 implicit move) instead of copying.

@@ -106,14 +106,22 @@ TEST(MdnsFormat, Ipv6HostRoundTrip)
     EXPECT_EQ(msg.contact.endpoint.port, 6000);
 }
 
-TEST(MdnsFormat, EmptyHostRoundTrip)
+TEST(MdnsFormat, EmptyHostRejected)
 {
+    // An empty host is not a valid token (audit M4 model, shared validator):
+    // the announce is rejected instead of echoing a useless contact.
     const dht::NodeContact     contact = make_contact("mdns-nohost", "", 1);
     const std::vector<uint8_t> pkt     = bootstrap::encode_announce(contact);
     bootstrap::MdnsMessage     msg;
-    ASSERT_TRUE(bootstrap::decode_mdns_message(pkt, msg));
-    EXPECT_EQ(msg.contact.endpoint.host, "");
-    EXPECT_EQ(msg.contact.endpoint.port, 1);
+    EXPECT_FALSE(bootstrap::decode_mdns_message(pkt, msg));
+}
+
+TEST(MdnsFormat, ControlCharHostRejected)
+{
+    const dht::NodeContact     contact = make_contact("mdns-esc", "\x1b[0m", 1);
+    const std::vector<uint8_t> pkt     = bootstrap::encode_announce(contact);
+    bootstrap::MdnsMessage     msg;
+    EXPECT_FALSE(bootstrap::decode_mdns_message(pkt, msg));
 }
 
 TEST(MdnsFormat, RejectsBadMagic)

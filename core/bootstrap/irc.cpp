@@ -120,22 +120,7 @@ std::string random_nick()
     return nick;
 }
 
-// A host token must be a bounded printable-ASCII string (no control
-// characters, no space, no non-ASCII, <= 255 bytes — aligning with the
-// mDNS and DNS-seed formats). The host is stored and echoed to every
-// querier, so an unvalidated one could carry terminal escapes (\r, ESC,
-// NUL) or bloat the list response (audit M4).
-bool valid_host_token(std::string_view tok)
-{
-    if (tok.empty() || tok.size() > 255)
-        return false;
-    return std::ranges::all_of(tok,
-                               [](char c)
-                               {
-                                   const unsigned uc = static_cast<unsigned char>(c);
-                                   return uc >= 0x21 && uc <= 0x7e; // printable, no space, no DEL, ASCII only
-                               });
-}
+// valid_host_token lives in bootstrap.h (shared with mDNS and DNS-seed).
 
 } // namespace
 

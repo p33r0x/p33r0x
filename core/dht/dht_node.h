@@ -68,6 +68,40 @@ namespace p33r0x::dht
 
 /**
  * \if RUSSIAN
+ * \brief Максимальный размер значения записи, байт.
+ *
+ * Защита от неаутентифицированного исчерпания памяти (RPC-Store открыт
+ * любому пиру): легитимные записи v1 — адресные (десятки байт), 64 КиБ —
+ * щедрый потолок. Значение выше — запись отклоняется.
+ * \else
+ * \brief The maximum stored record value size, bytes.
+ *
+ * Unauthenticated memory-exhaustion protection (the RPC Store is open to
+ * any peer): legitimate v1 records are addr records (tens of bytes), so
+ * 64 KiB is a generous ceiling. A larger value is rejected.
+ * \endif
+ */
+inline constexpr std::size_t kMaxRecordValueSize = std::size_t{ 64 } * 1024;
+
+/**
+ * \if RUSSIAN
+ * \brief Максимум записей в локальном хранилище узла.
+ *
+ * Капит на число записей (та же модель защиты, что и в ARQ): при заполнении
+ * новые ключи отклоняются, существующие — обновляются. Просроченные записи
+ * вычищаются при репликации (replicate_stored).
+ * \else
+ * \brief The maximum number of records in the node's local store.
+ *
+ * A record-count cap (the same protection model as the ARQ): when full,
+ * new keys are rejected while existing ones may still be refreshed.
+ * Expired records are purged during replication (replicate_stored).
+ * \endif
+ */
+inline constexpr std::size_t kMaxStoredRecords = 4096;
+
+/**
+ * \if RUSSIAN
  * \brief Узел DHT: хранилище записей, репликация и поиск (Kademlia).
  *
  * Роль узла в оверлее — хранить записи, за которые он отвечает, и помогать

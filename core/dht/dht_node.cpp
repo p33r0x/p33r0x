@@ -199,10 +199,19 @@ std::size_t DhtNode::replicate_stored()
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         const uint64_t                    now = clock_();
-        for (const auto& entry : local_store_)
+        // Purge expired records while iterating: they are never served, and
+        // keeping them grows the store without bound from legit traffic.
+        for (auto it = local_store_.begin(); it != local_store_.end();)
         {
-            if (!entry.second.expired(now))
-                records.push_back(entry.second);
+            if (it->second.expired(now))
+            {
+                it = local_store_.erase(it);
+            }
+            else
+            {
+                records.push_back(it->second);
+                ++it;
+            }
         }
     }
     std::size_t accepted = 0;
@@ -322,8 +331,15 @@ bool DhtNode::rpc_store(const Record& record)
 {
     if (record.expired(clock_()))
         return false;
+    // Untrusted-input caps (memory-exhaustion protection): the RPC Store is
+    // open to any peer, so bound the value size and the record count. A
+    // refresh of an existing key is always allowed.
+    if (record.value.size() > kMaxRecordValueSize)
+        return false;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
+        if (!local_store_.contains(record.key) && local_store_.size() >= kMaxStoredRecords)
+            return false;
         local_store_[record.key] = record;
     }
     // Operational telemetry (plain English, outside the lock): the local

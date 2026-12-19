@@ -16,6 +16,8 @@
 
 #include "bootstrap/dns_seed.h"
 
+#include "bootstrap/bootstrap.h"
+
 #include <arpa/nameser.h>
 #include <resolv.h>
 
@@ -150,7 +152,13 @@ std::vector<dht::NodeContact> parse_dns_manifest(std::span<const uint8_t> data, 
 
         dht::NodeContact c;
         c.id = dht::NodeId::from_bytes(id_bytes);
-        c.endpoint.host.assign(reinterpret_cast<const char*>(host_bytes.data()), host_bytes.size());
+        // Validate the host (audit M4 model, shared validator): the manifest
+        // is unsigned and the host reaches connect_to()/getaddrinfo().
+        const std::string_view host_view(reinterpret_cast<const char*>(host_bytes.data()),
+                                         host_bytes.size());
+        if (!valid_host_token(host_view))
+            return {};
+        c.endpoint.host.assign(host_view.begin(), host_view.end());
         c.endpoint.port = port;
         contacts.push_back(std::move(c));
     }

@@ -150,6 +150,17 @@ TEST(DnsSeed, ManifestBadVersionAndTruncation)
                         .empty());
 }
 
+TEST(DnsSeed, ManifestRejectsInvalidHost)
+{
+    // The manifest is unsigned and the host reaches connect_to()/getaddrinfo():
+    // a control character in a contact host rejects the whole manifest
+    // (audit M4 model, shared validator).
+    const dht::NodeId n        = dht::NodeId::from_data(bytes("seed-bad-host"));
+    const Entries     entries  = { { n, dht::Endpoint{ "seed\x1b[0m", 4200 } } };
+    const auto        manifest = bootstrap::build_dns_manifest(/*ts=*/1000, /*ttl=*/0, entries);
+    EXPECT_TRUE(bootstrap::parse_dns_manifest(manifest, /*now_ms=*/1500).empty());
+}
+
 TEST(DnsSeed, HexCodecRoundTrip)
 {
     const std::vector<uint8_t> raw{ 0x00, 0x0f, 0x1a, 0xff, 0xa5 };

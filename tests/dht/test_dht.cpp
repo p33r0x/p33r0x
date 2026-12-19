@@ -431,6 +431,40 @@ TEST(DhtNode, StoreRejectsExpired)
     EXPECT_EQ(a->local_record_count(), 0u);
 }
 
+TEST(DhtNode, RpcStoreCapsValueSize)
+{
+    TestNet      net;
+    DhtNode*     a   = net.add(id_with_byte(0, 0x11));
+    const NodeId key = NodeId::from_data(bytes("cap-key"));
+    // The RPC Store is open to any peer: a value above the cap is rejected
+    // (memory-exhaustion protection), a value at the cap is accepted.
+    const Record big = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize + 1, 0x42), 1, 0);
+    EXPECT_FALSE(a->rpc_store(big));
+    EXPECT_EQ(a->local_record_count(), 0u);
+    const Record ok = make_record(key, std::vector<uint8_t>(kMaxRecordValueSize, 0x42), 1, 0);
+    EXPECT_TRUE(a->rpc_store(ok));
+    EXPECT_EQ(a->local_record_count(), 1u);
+}
+
+TEST(DhtNode, RpcStoreCapsRecordCount)
+{
+    TestNet  net;
+    DhtNode* a = net.add(id_with_byte(0, 0x11));
+    // Fill the store to the cap with distinct keys...
+    for (std::size_t i = 0; i < kMaxStoredRecords; i++)
+    {
+        const Record r = make_record(NodeId::from_data(bytes("k" + std::to_string(i))), bytes("v"), 1, 0);
+        ASSERT_TRUE(a->rpc_store(r));
+    }
+    // ...a new key beyond the cap is rejected, a refresh of an existing key
+    // still goes through.
+    const Record extra = make_record(NodeId::from_data(bytes("overflow")), bytes("v"), 1, 0);
+    EXPECT_FALSE(a->rpc_store(extra));
+    const Record refresh = make_record(NodeId::from_data(bytes("k0")), bytes("v2"), 1, 0);
+    EXPECT_TRUE(a->rpc_store(refresh));
+    EXPECT_EQ(a->local_record_count(), kMaxStoredRecords);
+}
+
 TEST(DhtNode, ReplicationToClosest)
 {
     TestNet      net;
@@ -664,8 +698,8 @@ TEST(DhtNode, ReplicateStoredReReplicatesToClosest)
 
 TEST(DhtNode, ReplicateStoredSkipsExpired)
 {
-    TestNet  net;
-    net.now = 1000;
+    TestNet net;
+    net.now    = 1000;
     DhtNode* a = net.add(id_with_byte(0, 0x01), 3);
     DhtNode* b = net.add(id_with_byte(0, 0x02), 3);
     connect(a, b);

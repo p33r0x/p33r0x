@@ -168,6 +168,24 @@ TEST(KeyStore, WrongPasswordThrows)
 TEST(KeyStore, MissingFileThrows)
 { EXPECT_THROW(load_key(tmppath("no_such_file.bin"), "x"), IdentityError); }
 
+TEST(KeyStore, RejectsExcessiveIterations)
+{
+    // The iteration count is read from the (untrusted) container and checked
+    // BEFORE the AEAD verification: a header patched above the cap must be
+    // rejected outright — not hung for hours deriving a key from it (audit).
+    const auto        id   = Identity::create();
+    const std::string path = tmppath("key_enc_iters.bin");
+    save_key_encrypted(path, id.key, "pw", kTestIters);
+    auto raw = read_file(path);
+    ASSERT_GT(raw.size(), 19u);
+    // Patch the u64 LE count at magic(10) + kdf_id(1) to the old wrap value.
+    const uint64_t huge = 0xFFFFFFFFull;
+    for (int i = 0; i < 8; i++)
+        raw[11 + i] = static_cast<uint8_t>((huge >> (8 * i)) & 0xff);
+    write_file(path, raw);
+    EXPECT_THROW(load_key(path, "pw"), IdentityError);
+}
+
 TEST(KeyStore, PlaintextPem)
 {
     const auto        id    = Identity::create();

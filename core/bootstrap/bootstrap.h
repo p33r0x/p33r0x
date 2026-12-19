@@ -51,6 +51,7 @@
 #include "dht/endpoint.h"
 #include "dht/node_id.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -58,6 +59,37 @@
 
 namespace p33r0x::bootstrap
 {
+
+/**
+ * \if RUSSIAN
+ * \brief Валиден ли хост-токен из ненадёжного источника бутстрапа.
+ *
+ * Ограниченная печатная ASCII-строка (без управляющих символов, пробела,
+ * не-ASCII, <= 255 байт — в соответствии с форматами mDNS/DNS-seed). Хост
+ * сохраняется и возвращается каждому опрашивающему, поэтому невалидный
+ * токен может нести терминальные escape-последовательности (CR, ESC, NUL)
+ * или раздувать ответ (аудит M4). Общий для IRC/mDNS/DNS-seed.
+ * \else
+ * \brief Whether a host token from an untrusted bootstrap source is valid.
+ *
+ * A bounded printable-ASCII string (no control characters, no space, no
+ * non-ASCII, <= 255 bytes — aligning with the mDNS/DNS-seed formats). The
+ * host is stored and echoed to every querier, so an unvalidated one could
+ * carry terminal escapes (CR, ESC, NUL) or bloat the list response
+ * (audit M4). Shared by the IRC/mDNS/DNS-seed sources.
+ * \endif
+ */
+inline bool valid_host_token(std::string_view tok)
+{
+    if (tok.empty() || tok.size() > 255)
+        return false;
+    return std::ranges::all_of(tok,
+                               [](char c)
+                               {
+                                   const unsigned uc = static_cast<unsigned char>(c);
+                                   return uc >= 0x21 && uc <= 0x7e; // printable, no space, no DEL, ASCII only
+                               });
+}
 
 /**
  * \if RUSSIAN
