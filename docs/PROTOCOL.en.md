@@ -2,7 +2,7 @@
 
 > Русская версия: [PROTOCOL.ru.md](PROTOCOL.ru.md)
 
-Status: v0.1 (phase 2). All formats are written out from the implementation
+Status: v0.2 (phase 2). All formats are written out from the implementation
 (`core/protocol`, `core/net`, `core/dht`); in a discrepancy the code wins.
 Versioning and crypto suites — VERSIONING.md and PLAN §3.7. Companions:
 SEED_NODE (deployment), THREAT_MODEL (security).
@@ -14,7 +14,11 @@ SEED_NODE (deployment), THREAT_MODEL (security).
 - Sizes: fingerprint **32 B**, node_id **32 B**, identity public key
   **128 B** (raw X_le||Y_le), signature **128 B**, msg_id **16 B**, nonce
   **16 B** (base 8 + seq 8), AEAD tag **32 B**.
-- Protocol version: **1** (u8) — in the handshake and the envelope.
+- Protocol version: `kProtocolVersion` = **1** (u8). In the handshake and
+  the envelope — a dedicated field; in the bootstrap/relay protocols
+  (DHT-RPC, rendezvous, ARQ, punch) — the first byte of the frame/packet,
+  in addr-echo — the byte after the magic u32, in the DNS-seed manifest —
+  the first byte. The acceptance rule and the evolution discipline — §10.
 - TCP framing: `[len u32 LE][payload]`, payload ≤ 4 MiB (kMaxFrameSize);
   recv_frame grows its buffer in chunks, not by the declared length
   (audit M2).
@@ -144,20 +148,23 @@ Streebog-512.
 
 ### 5.1 Packet
 
-The 9-byte header: `[type u8][seq u32 LE][ack u32 LE]` + payload.
+The 10-byte header: `[ver u8][type u8][seq u32 LE][ack u32 LE]` + payload.
 Types: Data = 1, Ack = 2, Keepalive = 3, Punch = 4.
 Payload ≤ MTU 1500 − IP(20) − UDP(8).
+A datagram with an unsupported version (§10) is ignored.
 
 ### 5.2 ARQ
 
 Retransmissions by timer (RTO), ack accumulation, the connection cap and
 the I/O timeouts — the details in `core/net/udp_reliable.cpp`.
 
-### 5.3 Punch packet (41 bytes, NOT ARQ)
+### 5.3 Punch packet (42 bytes, NOT ARQ)
 
 ```
-[type = 4 u8][fp 32][nonce u64 LE]
+[ver u8][type = 4 u8][fp 32][nonce u64 LE]
 ```
+
+A datagram with an unsupported version (§10) is ignored.
 
 fp — the sender's fingerprint; the recipient filters by its PunchOptions
 pair (own_fp, peer_fp). The window (default 3 s), the interval (150 ms),
@@ -189,10 +196,17 @@ by the owner's identity key.
 
 ### 6.3 RPC over TCP (framing §1)
 
-Request: `[rpc u8][sender_node_id 32][payload]` — the sender's node_id
-lets the server learn the peer from incoming traffic.
+Request: `[ver u8][rpc u8][sender_node_id 32][payload]` — the sender's
+node_id lets the server learn the peer from incoming traffic.
+Response: `[ver u8][resp u8][payload]`.
 Types: FindNodeReq = 1 / Resp = 2, StoreReq = 3 / Resp = 4,
-GetReq = 5 / Resp = 6 (odd — requests, even — responses).
+GetReq = 5 / Resp = 6, ErrorUnsupportedVersion = 8 (odd — requests,
+even — responses/errors).
+
+A version outside the acceptance window (§10): to a structurally correct
+request the server answers `[ver u8][type = 8 u8][min u8][max u8]` — the
+window of supported versions — and then closes the connection. A malformed
+request (short header) gets no answer at all (DDoS / noise protection).
 
 - **FIND_NODE**: payload `[target 32][k u16 LE]` → Resp
   `[count u16 LE][contacts × count]`, contact =
@@ -206,14 +220,20 @@ cap — the connection is accepted and closed immediately), the I/O timeout
 
 ## 7. Rendezvous relay (TCP, framing §1)
 
-Request types 1–3, responses 128–130.
+Every frame starts with the version byte: `[ver u8][type u8][body]`.
+Request types 1–3, responses 128–130; ErrorUnsupportedVersion = 131
+(payload `[min u8][max u8]` — the relay's window).
+
+A version outside the acceptance window (§10): to a structurally correct
+frame the relay answers with the error and closes the connection; a
+malformed frame gets no answer.
 
 ### 7.1 Register (1) → RegisterOk (128)
 
 ```
-Register:   [type = 1 u8][fp 32][has_udp u8]
+Register:   [ver u8][type = 1 u8][fp 32][has_udp u8]
             [if has_udp: family u8][addr 16][port u16 LE]
-RegisterOk: [type = 128 u8][host_len u32 LE][host][port u16 LE]
+RegisterOk: [ver u8][type = 128 u8][host_len u32 LE][host][port u16 LE]
 ```
 
 RegisterOk carries the address as seen by the relay (the TCP peer of the
@@ -224,8 +244,8 @@ distinct fingerprints per connection — the memory-exhaustion protection.
 ### 7.2 RendezvousReq (2) → RendezvousRsp (129)
 
 ```
-Req:  [type = 2 u8][target_fp 32]
-Rsp:  [type = 129 u8][found u8][target_fp 32]
+Req:  [ver u8][type = 2 u8][target_fp 32]
+Rsp:  [ver u8][type = 129 u8][found u8][target_fp 32]
       [if found: has_udp u8]
       [if has_udp: family u8][addr 16][port u16 LE]
       [host_len u32 LE][host][port u16 LE]      the target TCP address
@@ -247,12 +267,15 @@ THREAT_MODEL §4).
 The STUN-like observed-address service.
 
 ```
-Request  (12 B):  [magic u32 LE = 0x50335245][txid 8]
+Request  (13 B):  [magic u32 LE = 0x50335245][ver u8][txid 8]
 Response (27 B):  [txid 8][family u8][addr 16][port u16 LE]
 ```
 
-The response carries the source address as seen by the server; the txid
-echo — the off-path forgery protection (audit M1).
+The magic comes first as the protocol identifier; the version is the next
+byte. The response carries the source address as seen by the server; the
+txid echo — the off-path forgery protection (audit M1). The response has
+no version byte of its own: its format follows the request's version. A
+request with an unsupported version (§10) is ignored by the server.
 
 ## 9. DNS seed (the TXT manifest)
 
@@ -268,7 +291,50 @@ bootstrap candidates only; trust — the fingerprint check in the handshake.
 
 ## 10. Versioning and extensions
 
-- kProtocolVersion = 1; a format change bumps the version (VERSIONING.md).
+### 10.1 Wire versions
+
+Every protocol carries a version byte (u8, `kProtocolVersion` = 1):
+
+| Protocol | Where the version lives | Mismatch behaviour |
+|---|---|---|
+| Handshake | `ver` in the transcript (§3) | explicit error |
+| Session envelope | AAD[0] (§4) | explicit error |
+| DHT-RPC | first byte of request/response (§6.3) | ErrorUnsupportedVersion error (§6.3) + close |
+| Rendezvous | first byte of every frame (§7) | ErrorUnsupportedVersion error (§7) + close |
+| addr-echo | the byte after the magic u32 (§8) | the request is ignored (+ a server-side log) |
+| ARQ | first byte of the datagram (§5.1) | the datagram is ignored |
+| Punch | first byte of the datagram (§5.3) | the datagram is ignored |
+| DNS-seed manifest | first byte (§9) | the manifest is rejected (empty list) |
+
+Acceptance rule: `kMinSupportedProtocolVersion <= v <= kProtocolVersion`
+(now 1..1). `v` above the current one — "too new" (the peers have not
+upgraded yet); `v` below the minimum — "marked unsupported". The recipient
+rejects both cases (fail-closed).
+
+**A malformed packet is not a version.** A structurally broken frame (short
+header, garbage) gets no answer at all: the server closes the connection or
+ignores the datagram (DDoS / noise protection — never answer garbage). The
+explicit UnsupportedVersion error is sent only to a structurally correct
+frame whose version is outside the acceptance window: the peer is not an
+attacker but a node that simply must upgrade. Over UDP (addr-echo, ARQ,
+punch) there is no error datagram: the answer format follows the request's
+version, and a node on a retired version may not understand an error in
+ours — silence + a server-side log is the honest signal.
+
+Evolution discipline (in detail — VERSIONING §2.1):
+
+- **Additive change** (a new message type, a field appended at the end) —
+  bump `kProtocolVersion`; packets of the old version are still accepted
+  (the minimum does not change). The "understands all lower" rule holds
+  only for changes that append data at the end.
+- **Breaking change** — bump `kProtocolVersion` and raise
+  `kMinSupportedProtocolVersion` (the old versions are "marked
+  unsupported").
+- The network is closed: the nodes are upgraded as a whole (one ebuild), so
+  rejecting "too new" packets during the rollout is normal behaviour.
+
+### 10.2 Extensions
+
 - Suites: the registry + signed transcripts + fail-closed (PLAN §3.7);
   introducing a suite does not break existing sessions.
 - Reserved: MessageTypes for v2 (calls), the ratchet_epoch field

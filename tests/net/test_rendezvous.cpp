@@ -23,6 +23,7 @@
 // test_util.h provides __asan_default_options (detect_leaks=0) so the ASAN
 // build's discovery does not abort under ptrace-restricted sandboxes.
 #include "common/test_util.h"
+#include "protocol/protocol.h"
 
 #include <gtest/gtest.h>
 
@@ -33,7 +34,8 @@
 #include <thread>
 #include <vector>
 
-namespace net = p33r0x::net;
+namespace net      = p33r0x::net;
+namespace protocol = p33r0x::protocol;
 
 namespace
 {
@@ -76,7 +78,8 @@ TEST(RegisterMsg, EncodeDecodeRoundTrip)
     in.addr                            = { 10, 0, 0, 7 };
     in.port                            = 4201;
     const std::vector<uint8_t> payload = net::encode_register(in);
-    EXPECT_EQ(payload[0], net::kRvRegister);
+    EXPECT_EQ(payload[0], protocol::kProtocolVersion);
+    EXPECT_EQ(payload[1], net::kRvRegister);
     net::RegisterMsg out;
     ASSERT_TRUE(net::decode_register(payload, out));
     EXPECT_EQ(out.fp, in.fp);
@@ -99,19 +102,27 @@ TEST(RegisterMsg, DecodeRejectsMalformed)
     net::RegisterMsg out;
     EXPECT_FALSE(net::decode_register(std::vector<uint8_t>(10, 1), out)); // too short
     // Wrong type.
-    std::vector<uint8_t> wrong(34, 0);
-    wrong[0] = net::kRvPing;
+    std::vector<uint8_t> wrong(35, 0);
+    wrong[0] = protocol::kProtocolVersion;
+    wrong[1] = net::kRvPing;
     EXPECT_FALSE(net::decode_register(wrong, out));
+    // Unsupported version (too new): rejected even with a valid type.
+    std::vector<uint8_t> too_new(35, 0);
+    too_new[0] = static_cast<uint8_t>(protocol::kProtocolVersion + 1);
+    too_new[1] = net::kRvRegister;
+    EXPECT_FALSE(net::decode_register(too_new, out));
     // has_udp set but truncated.
-    std::vector<uint8_t> truncated(40, 0);
-    truncated[0]  = net::kRvRegister;
-    truncated[33] = 1;
+    std::vector<uint8_t> truncated(41, 0);
+    truncated[0]  = protocol::kProtocolVersion;
+    truncated[1]  = net::kRvRegister;
+    truncated[34] = 1;
     EXPECT_FALSE(net::decode_register(truncated, out));
     // has_udp set, bad family.
-    std::vector<uint8_t> bad_family(53, 0);
-    bad_family[0]  = net::kRvRegister;
-    bad_family[33] = 1;
-    bad_family[34] = 7;
+    std::vector<uint8_t> bad_family(54, 0);
+    bad_family[0]  = protocol::kProtocolVersion;
+    bad_family[1]  = net::kRvRegister;
+    bad_family[34] = 1;
+    bad_family[35] = 7;
     EXPECT_FALSE(net::decode_register(bad_family, out));
 }
 
@@ -119,20 +130,23 @@ TEST(RendezvousReq, EncodeDecodeAndMalformed)
 {
     const std::array<uint8_t, 32> fp      = fp_pattern(0x11);
     const std::vector<uint8_t>    payload = net::encode_rendezvous_req(fp);
-    EXPECT_EQ(payload[0], net::kRvRendezvousReq);
+    EXPECT_EQ(payload[0], protocol::kProtocolVersion);
+    EXPECT_EQ(payload[1], net::kRvRendezvousReq);
     std::array<uint8_t, 32> out{};
     ASSERT_TRUE(net::decode_rendezvous_req(payload, out));
     EXPECT_EQ(out, fp);
     EXPECT_FALSE(net::decode_rendezvous_req(std::vector<uint8_t>(20, 2), out));
-    std::vector<uint8_t> wrong(33, 0);
-    wrong[0] = net::kRvPing;
+    std::vector<uint8_t> wrong(34, 0);
+    wrong[0] = protocol::kProtocolVersion;
+    wrong[1] = net::kRvPing;
     EXPECT_FALSE(net::decode_rendezvous_req(wrong, out));
 }
 
 TEST(RegisterOk, EncodeDecodeAndMalformed)
 {
     const std::vector<uint8_t> payload = net::encode_register_ok("127.0.0.1", 4202);
-    EXPECT_EQ(payload[0], net::kRvRegisterOk);
+    EXPECT_EQ(payload[0], protocol::kProtocolVersion);
+    EXPECT_EQ(payload[1], net::kRvRegisterOk);
     std::string host;
     uint16_t    port = 0;
     ASSERT_TRUE(net::decode_register_ok(payload, host, port));
@@ -142,8 +156,9 @@ TEST(RegisterOk, EncodeDecodeAndMalformed)
     std::vector<uint8_t> truncated = payload;
     truncated.resize(truncated.size() - 2);
     EXPECT_FALSE(net::decode_register_ok(truncated, host, port));
-    std::vector<uint8_t> wrong(7, 0);
-    wrong[0] = net::kRvPong;
+    std::vector<uint8_t> wrong(8, 0);
+    wrong[0] = protocol::kProtocolVersion;
+    wrong[1] = net::kRvPong;
     EXPECT_FALSE(net::decode_register_ok(wrong, host, port));
 }
 
@@ -160,7 +175,8 @@ TEST(RendezvousRsp, EncodeDecodeRoundTrip)
     in.tcp_host                        = "127.0.0.1";
     in.tcp_port                        = 4202;
     const std::vector<uint8_t> payload = net::encode_rendezvous_rsp(in);
-    EXPECT_EQ(payload[0], net::kRvRendezvousRsp);
+    EXPECT_EQ(payload[0], protocol::kProtocolVersion);
+    EXPECT_EQ(payload[1], net::kRvRendezvousRsp);
     net::RendezvousInfo out;
     ASSERT_TRUE(net::decode_rendezvous_rsp(payload, out));
     EXPECT_TRUE(out.found);
@@ -348,4 +364,35 @@ TEST(Rendezvous, ImmediateStopAfterConstructionDoesNotHang)
         net::RendezvousServer server("127.0.0.1", 0);
         server.stop(); // may race the accept-thread start
     }
+}
+
+// A structurally correct frame with an unsupported version gets an explicit
+// rejection (the peer learns the relay's window), then the close; a malformed
+// frame (too short to carry ver+type) gets no answer at all (VERSIONING §2.1).
+TEST(Rendezvous, UnsupportedVersionGetsExplicitRejection)
+{
+    const net::RendezvousServer server("127.0.0.1", 0);
+    const net::TcpConnection    conn = net::TcpConnection::connect_to("127.0.0.1", server.port());
+    conn.set_timeouts(2000, 2000);
+    std::vector<uint8_t> frame;
+    frame.push_back(static_cast<uint8_t>(protocol::kProtocolVersion + 1)); // too new
+    frame.push_back(net::kRvRegister);
+    frame.insert(frame.end(), 32, 0); // fp
+    frame.push_back(0);               // has_udp = 0
+    conn.send_frame(frame);
+    // The explicit rejection [ver][ErrorUnsupportedVersion][min][max], then
+    // the close.
+    const std::vector<uint8_t> resp = conn.recv_frame();
+    ASSERT_EQ(resp.size(), 4u);
+    EXPECT_EQ(resp[0], protocol::kProtocolVersion);
+    EXPECT_EQ(resp[1], net::kRvErrorUnsupportedVersion);
+    EXPECT_EQ(resp[2], protocol::kMinSupportedProtocolVersion);
+    EXPECT_EQ(resp[3], protocol::kProtocolVersion);
+    EXPECT_THROW(conn.recv_frame(), net::NetError); // then the close
+
+    // A malformed frame: closed without an answer (never answer garbage).
+    const net::TcpConnection conn2 = net::TcpConnection::connect_to("127.0.0.1", server.port());
+    conn2.set_timeouts(2000, 2000);
+    conn2.send_frame(std::vector<uint8_t>{ 1 });
+    EXPECT_THROW(conn2.recv_frame(), net::NetError);
 }

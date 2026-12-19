@@ -30,7 +30,7 @@
  * ARQ-поведение (потери/порядок/дубли) проверяется юнит-тестами на
  * crafted-пакетах. Соединение (сокет + поток) строится поверх.
  *
- * Пакет: `[type u8][seq u32 LE][ack u32 LE][payload]`; type = Data / Ack /
+ * Пакет: `[ver u8][type u8][seq u32 LE][ack u32 LE][payload]`; type = Data /
  * Keepalive. Шифрование — на уровне сессии (§3), не здесь.
  * \else
  * \file
@@ -48,8 +48,8 @@
  * behaviour (loss/order/duplicates) is unit-tested on crafted packets. The
  * connection (socket + thread) is built on top.
  *
- * Packet: `[type u8][seq u32 LE][ack u32 LE][payload]`; type = Data / Ack /
- * Keepalive. Encryption is at the session layer (§3), not here.
+ * Packet: `[ver u8][type u8][seq u32 LE][ack u32 LE][payload]`; type = Data /
+ * Ack / Keepalive. Encryption is at the session layer (§3), not here.
  * \endif
  */
 #ifndef P33R0X_CORE_NET_UDP_RELIABLE_H
@@ -75,21 +75,23 @@ namespace p33r0x::net
 
 /**
  * \if RUSSIAN
- * \brief Размер заголовка надёжного пакета: type(1) + seq(4) + ack(4) = 9.
+ * \brief Размер заголовка надёжного пакета: version(1) + type(1) + seq(4) +
+ *        ack(4) = 10.
  * \else
- * \brief The reliable packet header size: type(1) + seq(4) + ack(4) = 9.
+ * \brief The reliable packet header size: version(1) + type(1) + seq(4) +
+ *        ack(4) = 10.
  * \endif
  */
-inline constexpr std::size_t kReliableHeaderSize = 9;
+inline constexpr std::size_t kReliableHeaderSize = 10;
 
 /**
  * \if RUSSIAN
  * \brief Максимальный размер полезной нагрузки сообщения (в пределах одного
- *        датаграммы, с запасом под MTU 1500: заголовок 9 + payload <= MTU -
+ *        датаграммы, с запасом под MTU 1500: заголовок 10 + payload <= MTU -
  *        IP(20) - UDP(8)). Фрагментация — не v1.
  * \else
  * \brief The maximum message payload size (within one datagram, with headroom
- *        under MTU 1500: header 9 + payload <= MTU - IP(20) - UDP(8)).
+ *        under MTU 1500: header 10 + payload <= MTU - IP(20) - UDP(8)).
  *        Fragmentation is not in v1.
  * \endif
  */
@@ -161,11 +163,11 @@ enum class ReliableType : uint8_t
      * \if RUSSIAN
      * \brief Punch-датаграмма hole punching (PLAN §5.2): НЕ ARQ-пакет — без
      *        seq/ack, разбирается отдельно (decode_punch). Занят тип, чтобы
-     *        случайный датаграммой с этим первым байтом не ушёл в ARQ.
+     *        случайная датаграмма с этим тип-байтом не ушла в ARQ.
      * \else
      * \brief A hole-punching datagram (PLAN §5.2): NOT an ARQ packet — no
      *        seq/ack, parsed separately (decode_punch). The type is taken so
-     *        a stray datagram with this first byte cannot fall into the ARQ.
+     *        a stray datagram with this type byte cannot fall into the ARQ.
      * \endif
      */
     Punch = 4
@@ -249,25 +251,27 @@ std::vector<uint8_t> encode_reliable_keepalive();
  * \if RUSSIAN
  * \brief Разобрать бинарный надёжный пакет в ReliablePacket.
  *
- * Ложь при нехватке данных под заголовок или неизвестном type; `out` не
- * меняется при ошибке.
+ * Ложь при нехватке данных под заголовок, неподдерживаемой версии или
+ * неизвестном type; `out` не меняется при ошибке.
  * \else
  * \brief Parse a binary reliable packet into a ReliablePacket.
  *
- * False on insufficient data for the header or an unknown type; `out` is left
- * unchanged on error.
+ * False on insufficient data for the header, an unsupported version or an
+ * unknown type; `out` is left unchanged on error.
  * \endif
  */
 bool decode_reliable_packet(std::span<const uint8_t> data, ReliablePacket& out);
 
 /**
  * \if RUSSIAN
- * \brief Размер punch-датаграммы: type(1) + fingerprint(32) + nonce(8) = 41.
+ * \brief Размер punch-датаграммы: version(1) + type(1) + fingerprint(32) +
+ *        nonce(8) = 42.
  * \else
- * \brief The punch datagram size: type(1) + fingerprint(32) + nonce(8) = 41.
+ * \brief The punch datagram size: version(1) + type(1) + fingerprint(32) +
+ *        nonce(8) = 42.
  * \endif
  */
-inline constexpr std::size_t kPunchPacketSize = 41;
+inline constexpr std::size_t kPunchPacketSize = 42;
 
 /**
  * \if RUSSIAN
@@ -302,20 +306,22 @@ struct PunchPacket
 
 /**
  * \if RUSSIAN
- * \brief Собрать punch-датаграмму `[Punch][fp][nonce u64 LE]`.
+ * \brief Собрать punch-датаграмму `[ver][Punch][fp][nonce u64 LE]`.
  * \else
- * \brief Build a punch datagram `[Punch][fp][nonce u64 LE]`.
+ * \brief Build a punch datagram `[ver][Punch][fp][nonce u64 LE]`.
  * \endif
  */
 std::vector<uint8_t> encode_punch(std::span<const uint8_t> fp32, uint64_t nonce);
 
 /**
  * \if RUSSIAN
- * \brief Разобрать punch-датаграмму. Ложь при размере != kPunchPacketSize или
- *        первом байте != Punch; `out` не меняется при ошибке.
+ * \brief Разобрать punch-датаграмму. Ложь при размере != kPunchPacketSize,
+ *        неподдерживаемой версии или type-байте != Punch; `out` не меняется
+ *        при ошибке.
  * \else
- * \brief Parse a punch datagram. False if the size != kPunchPacketSize or the
- *        first byte != Punch; `out` is left unchanged on error.
+ * \brief Parse a punch datagram. False if the size != kPunchPacketSize, the
+ *        version is unsupported or the type byte != Punch; `out` is left
+ *        unchanged on error.
  * \endif
  */
 bool decode_punch(std::span<const uint8_t> data, PunchPacket& out);

@@ -56,6 +56,49 @@ Versioning rules:
   part of the transcript — a version mismatch between the peers = an explicit
   error, without "negotiating down".
 
+### 2.1 Wire versions of the bootstrap/relay protocols
+
+For the session protocols (handshake, envelope) the rules of §2 above apply.
+The bootstrap and relay protocols carry the version as the first byte of the
+frame/packet (addr-echo — after the magic u32, which is the protocol
+identifier):
+
+| Protocol | Where the version lives | Mismatch behaviour |
+|---|---|---|
+| DHT-RPC | first byte of request/response | explicit error ErrorUnsupportedVersion + close |
+| Rendezvous | first byte of every frame | explicit error ErrorUnsupportedVersion + close |
+| addr-echo | the byte after the magic u32 | the request is ignored (+ a server-side log) |
+| ARQ / punch | first byte of the datagram | the datagram is ignored |
+| DNS-seed manifest | first byte | the manifest is rejected (empty list) |
+
+Acceptance rule: `kMinSupportedProtocolVersion <= v <= kProtocolVersion`
+(now 1..1). `v` above the current one — "too new" (the peers have not
+upgraded yet); `v` below the minimum — "marked unsupported". The recipient
+rejects both cases (fail-closed).
+
+**A malformed packet is not a version.** A structurally broken frame (short
+header, garbage) gets no answer at all: the server closes the connection or
+ignores the datagram (DDoS / noise protection). The explicit
+UnsupportedVersion error is sent only to a structurally correct frame whose
+version is outside the acceptance window: the peer is not an attacker but a
+node that simply must upgrade. Over UDP (addr-echo, ARQ, punch) there is no
+error datagram: the answer format follows the request's version, and a node
+on a retired version may not understand an error in ours — silence + a
+server-side log is the honest signal.
+
+Evolution discipline (stricter than §2 for these protocols — their parsers
+are dispatched by the version byte):
+
+- **Additive change** (a new message type, a field appended at the end) —
+  bump `kProtocolVersion`; packets of the old version are still accepted
+  (the minimum does not change). The "understands all lower" rule holds only
+  for changes that append data at the end.
+- **Breaking change** — bump `kProtocolVersion` and raise
+  `kMinSupportedProtocolVersion` (the old versions are "marked
+  unsupported"). Raising the minimum happens only after every node has
+  upgraded — the network is closed (one ebuild), so the rollout is
+  controlled.
+
 ---
 
 ## 3. Crypto-suite registry
@@ -310,4 +353,4 @@ Implemented in Phase 1 (before the release tag — compatibility is not broken):
       empty suite list, the rotation certificate (valid/forged/old key/
       mismatched new_fp).
 
-After the v1 release any wire-format changes — only by the §2 rules
+After the v1 release any wire-format changes — only by the §2/§2.1 rules

@@ -18,6 +18,7 @@
 
 #include "crypto/gost.h" // random_bytes (the transaction id)
 #include "log.h"
+#include "protocol/protocol.h"
 
 #include <arpa/inet.h> // inet_pton, inet_ntop
 
@@ -112,9 +113,9 @@ bool query_observed_addr_on(const UdpSocket&   sock,
                             uint32_t           timeout_ms,
                             ObservedAddr&      out)
 {
-    // Request = magic(4) || txid(8). The txid is echoed in the answer: an
-    // off-path attacker forging an answer cannot guess it (audit M1, the
-    // STUN transaction-id idea).
+    // Request = magic(4) || version(1) || txid(8). The txid is echoed in the
+    // answer: an off-path attacker forging an answer cannot guess it (audit
+    // M1, the STUN transaction-id idea).
     const std::vector<uint8_t> txid = crypto::random_bytes(kAddrEchoTxIdSize);
     std::vector<uint8_t>       request;
     request.reserve(kAddrEchoRequestSize);
@@ -122,6 +123,7 @@ bool query_observed_addr_on(const UdpSocket&   sock,
     request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 8) & 0xff));
     request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 16) & 0xff));
     request.push_back(static_cast<uint8_t>((kAddrEchoMagic >> 24) & 0xff));
+    request.push_back(protocol::kProtocolVersion);
     request.insert(request.end(), txid.begin(), txid.end());
     sock.send_to(host, port, request);
     sock.set_timeouts(0, static_cast<int>(timeout_ms));
@@ -214,9 +216,23 @@ void AddrEchoServer::run()
                                | (static_cast<uint32_t>(data[3]) << 24);
         if (magic != kAddrEchoMagic)
             continue; // not our magic: ignore
+        if (!protocol::is_wire_version_supported(data[4]))
+        {
+            // Well-formed request, unsupported version: ignore. No error
+            // datagram — the answer format follows the request's version and
+            // a peer on a retired version may not understand ours; the log is
+            // the honest signal (VERSIONING §2.1). A request without the magic
+            // above is not answered either (noise / DDoS).
+            if (log::enabled(log::Level::Debug))
+                log::debug(std::format("addr-echo: query from {}:{}: unsupported version {}",
+                                       host,
+                                       port,
+                                       static_cast<int>(data[4])));
+            continue;
+        }
         // Echo the request's txid back (audit M1): the client rejects an
         // answer whose txid does not match the one it sent.
-        const std::span<const uint8_t> txid{ data.data() + 4, kAddrEchoTxIdSize };
+        const std::span<const uint8_t> txid{ data.data() + 5, kAddrEchoTxIdSize };
         uint8_t                        family = 0;
         std::array<uint8_t, 16>        addr{};
         if (!parse_host_to_bytes(host, family, addr))
@@ -233,7 +249,8 @@ void AddrEchoServer::run()
         std::vector<uint8_t> address;
         if (!encode_observed_addr(observed, address))
             continue;
-        // Answer = txid(8) || address(19).
+        // Answer = txid(8) || address(19) (no version byte: the answer
+        // format follows the request's version).
         std::vector<uint8_t> response;
         response.reserve(kAddrEchoResponseSize);
         response.insert(response.end(), txid.begin(), txid.end());

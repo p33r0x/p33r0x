@@ -62,6 +62,44 @@ public:
 /** \if RUSSIAN \brief Версия протокола. \else \brief Protocol version. \endif */
 inline constexpr uint8_t kProtocolVersion = 1;
 
+/**
+ * \if RUSSIAN
+ * \brief Минимальная поддерживаемая версия протокола.
+ *
+ * Версии ниже — «помечены неподдерживаемыми» (retired): ломющее изменение
+ * формата поднимает и kProtocolVersion, и эту границу. Текущая пара
+ * (1, 1): принимается только v1.
+ * \else
+ * \brief The minimum supported protocol version.
+ *
+ * Versions below it are "marked unsupported" (retired): a breaking format
+ * change raises both kProtocolVersion and this bound. The current pair
+ * (1, 1): only v1 is accepted.
+ * \endif
+ */
+inline constexpr uint8_t kMinSupportedProtocolVersion = 1;
+
+/**
+ * \if RUSSIAN
+ * \brief Принимается ли wire-версия пакета/фрейма: \c kMinSupportedProtocolVersion
+ *        <= v <= \c kProtocolVersion (см. VERSIONING §2.1).
+ *
+ * v больше текущей — «слишком новая» (пиры ещё не обновились); v ниже
+ * минимальной — «помечена неподдерживаемой». Получатель отклоняет оба
+ * случая (fail-closed).
+ * \else
+ * \brief Whether a packet/frame wire version is accepted: \c
+ *        kMinSupportedProtocolVersion <= v <= \c kProtocolVersion (see
+ *        VERSIONING §2.1).
+ *
+ * v above the current one — "too new" (the peers have not upgraded yet);
+ * v below the minimum — "marked unsupported". The recipient rejects both
+ * cases (fail-closed).
+ * \endif
+ */
+inline bool is_wire_version_supported(uint8_t v)
+{ return v >= kMinSupportedProtocolVersion && v <= kProtocolVersion; }
+
 // --- Protocol field sizes (wire formats) ---
 /** \if RUSSIAN \brief Отпечаток: Стрибог-512(pub)[0:32], 32 байта. \else \brief Fingerprint: Streebog-512(pub)[0:32], 32 bytes. \endif */
 inline constexpr size_t kFingerprintSize = 32;

@@ -31,6 +31,7 @@
 #include "dht/transport.h"
 #include "net/dht_transport.h"
 #include "net/tcp.h"
+#include "protocol/protocol.h"
 // test_util.h provides __asan_default_options (detect_leaks=0) so the ASAN
 // build's discovery does not abort under ptrace-restricted sandboxes.
 #include "common/test_util.h"
@@ -45,8 +46,9 @@
 #include <utility>
 #include <vector>
 
-namespace dht = p33r0x::dht;
-namespace net = p33r0x::net;
+namespace dht      = p33r0x::dht;
+namespace net      = p33r0x::net;
+namespace protocol = p33r0x::protocol;
 using testutil::bytes;
 
 namespace
@@ -245,6 +247,61 @@ TEST(DhtTcpTransport, UnreachablePeerIsTolerated)
     EXPECT_FALSE(transport.store(dead, make_record(target, bytes("v"), 0)));
     dht::Record out;
     EXPECT_FALSE(transport.get_record(dead, target, out));
+}
+
+// A structurally correct request with an unsupported version gets an
+// explicit rejection [ver][ErrorUnsupportedVersion][min][max], then the close
+// (VERSIONING §2.1) — the peer learns it must upgrade, not that something is
+// broken. A malformed request (short header) gets no answer at all.
+TEST(DhtTcpTransport, UnsupportedVersionGetsExplicitRejection)
+{
+    const dht::NodeId key = dht::NodeId::from_data(bytes("rec-wire-ver"));
+    const dht::Record r   = make_record(key, bytes("payload-v"), 0);
+    const TcpTestEnv  env(dht::NodeId::from_data(bytes("server-wire-ver")), {}, { r });
+
+    const net::TcpConnection conn = net::TcpConnection::connect_to("127.0.0.1", env.port());
+    conn.set_timeouts(2000, 2000);
+    std::vector<uint8_t> req;
+    req.push_back(static_cast<uint8_t>(protocol::kProtocolVersion + 1)); // too new
+    req.push_back(static_cast<uint8_t>(net::DhtRpcType::GetReq));
+    req.insert(req.end(), 32, 0); // sender node_id
+    req.insert(req.end(), 32, 0); // key
+    conn.send_frame(req);
+    const std::vector<uint8_t> resp = conn.recv_frame();
+    ASSERT_EQ(resp.size(), 4u);
+    EXPECT_EQ(resp[0], protocol::kProtocolVersion);
+    EXPECT_EQ(resp[1], static_cast<uint8_t>(net::DhtRpcType::ErrorUnsupportedVersion));
+    EXPECT_EQ(resp[2], protocol::kMinSupportedProtocolVersion);
+    EXPECT_EQ(resp[3], protocol::kProtocolVersion);
+    EXPECT_THROW(conn.recv_frame(), net::NetError); // then the close
+
+    // The server is still alive: a valid RPC works right after.
+    net::TcpTransport      transport;
+    const dht::NodeContact server_contact{ env.server_id(), env.server_endpoint() };
+    dht::Record            out;
+    ASSERT_TRUE(transport.get_record(server_contact, key, out));
+    EXPECT_EQ(out.value, r.value);
+}
+
+// A malformed request (too short to carry the header): closed without an
+// answer — never answer garbage (VERSIONING §2.1).
+TEST(DhtTcpTransport, MalformedRequestGetsClosedWithoutResponse)
+{
+    const dht::NodeId server_id = dht::NodeId::from_data(bytes("server-malformed"));
+    net::TcpListener  listener  = net::TcpListener::listen_on("127.0.0.1", 0);
+    const uint16_t    port      = listener.port();
+    NullTransport     null_transport;
+    dht::DhtNode node(server_id, null_transport, 3, nullptr, dht::Endpoint{ "127.0.0.1", port });
+    net::DhtTcpServer server(node, std::move(listener), "127.0.0.1");
+    std::thread       server_thread([&] { server.run(); });
+
+    const net::TcpConnection conn = net::TcpConnection::connect_to("127.0.0.1", port);
+    conn.set_timeouts(2000, 2000);
+    conn.send_frame(std::vector<uint8_t>{ 1, 5 });  // too short: no header
+    EXPECT_THROW(conn.recv_frame(), net::NetError); // closed, no answer
+
+    server.stop();
+    server_thread.join();
 }
 
 // Audit M3: silent connections must not block the server. Open several

@@ -25,6 +25,7 @@
 // test_util.h provides __asan_default_options (detect_leaks=0) so the ASAN
 // build's discovery does not abort under ptrace-restricted sandboxes.
 #include "common/test_util.h"
+#include "protocol/protocol.h"
 
 #include <gtest/gtest.h>
 
@@ -36,7 +37,8 @@
 #include <thread>
 #include <vector>
 
-namespace net = p33r0x::net;
+namespace net      = p33r0x::net;
+namespace protocol = p33r0x::protocol;
 using testutil::bytes;
 
 namespace
@@ -101,8 +103,12 @@ TEST(ReliablePacket, RejectsShortAndUnknownType)
     const std::vector<uint8_t> tiny{ 1, 2, 3 }; // < header size
     EXPECT_FALSE(net::decode_reliable_packet(tiny, out));
     auto pkt = net::encode_reliable_data(1, bytes("x"));
-    pkt[0]   = 99; // unknown type
+    pkt[1]   = 99; // unknown type
     EXPECT_FALSE(net::decode_reliable_packet(pkt, out));
+    // Unsupported version (too new): rejected even with a valid type.
+    auto too_new = net::encode_reliable_data(1, bytes("x"));
+    too_new[0]   = static_cast<uint8_t>(protocol::kProtocolVersion + 1);
+    EXPECT_FALSE(net::decode_reliable_packet(too_new, out));
 }
 
 // --- ARQ state machine ---
@@ -354,7 +360,8 @@ TEST(PunchPacket, EncodeDecodeRoundTrip)
     const std::array<uint8_t, 32> fp  = fp_pattern(0xa7);
     const std::vector<uint8_t>    pkt = net::encode_punch(fp, 0x0102030405060708ULL);
     ASSERT_EQ(pkt.size(), net::kPunchPacketSize);
-    EXPECT_EQ(pkt[0], static_cast<uint8_t>(net::ReliableType::Punch));
+    EXPECT_EQ(pkt[0], protocol::kProtocolVersion);
+    EXPECT_EQ(pkt[1], static_cast<uint8_t>(net::ReliableType::Punch));
     net::PunchPacket out;
     ASSERT_TRUE(net::decode_punch(pkt, out));
     EXPECT_EQ(out.fp, fp);
@@ -368,8 +375,14 @@ TEST(PunchPacket, DecodeRejectsMalformed)
     EXPECT_FALSE(net::decode_punch(std::vector<uint8_t>(10, 4), out));
     // Right size, wrong type: not a punch.
     std::vector<uint8_t> wrong_type(net::kPunchPacketSize, 0);
-    wrong_type[0] = 1;
+    wrong_type[0] = protocol::kProtocolVersion;
+    wrong_type[1] = 1;
     EXPECT_FALSE(net::decode_punch(wrong_type, out));
+    // Right size, unsupported version (too new).
+    std::vector<uint8_t> too_new(net::kPunchPacketSize, 0);
+    too_new[0] = static_cast<uint8_t>(protocol::kProtocolVersion + 1);
+    too_new[1] = static_cast<uint8_t>(net::ReliableType::Punch);
+    EXPECT_FALSE(net::decode_punch(too_new, out));
     // An actual punch datagram must never fall into the ARQ.
     const std::vector<uint8_t> punch_pkt = net::encode_punch(fp_pattern(0xaa), 7);
     net::ReliablePacket        rp;

@@ -26,7 +26,7 @@
  * канал обмена адресами после DHT (шаг A); пересылка пакетов через релей —
  * не v1 (фаза 3, onion §5.4).
  *
- * Протокол (фреймы [u32 LE len][payload], payload = [type u8][body]):
+ * Протокол (фреймы [u32 LE len][payload], payload = [ver u8][type u8][body]):
  * - пир -> релей: REGISTER {fp[32], has_udp, family, addr[16], port};
  *   RENDEZVOUS_REQ {target_fp[32]}; PING {}
  * - релей -> пир: REGISTER_OK {host_len, host, port} (наблюдаемый TCP-
@@ -48,7 +48,7 @@
  * the second address-exchange channel after the DHT (step A); packet
  * forwarding through the relay is not in v1 (phase 3, onion §5.4).
  *
- * Protocol (frames [u32 LE len][payload], payload = [type u8][body]):
+ * Protocol (frames [u32 LE len][payload], payload = [ver u8][type u8][body]):
  * - peer -> relay: REGISTER {fp[32], has_udp, family, addr[16], port};
  *   RENDEZVOUS_REQ {target_fp[32]}; PING {}
  * - relay -> peer: REGISTER_OK {host_len, host, port} (the peer's observed
@@ -102,6 +102,20 @@ inline constexpr uint8_t kRvRegisterOk = 128;
 inline constexpr uint8_t kRvRendezvousRsp = 129;
 /** \if RUSSIAN \brief Ответ на heartbeat. \else \brief The heartbeat answer. \endif */
 inline constexpr uint8_t kRvPong = 130;
+/**
+ * \if RUSSIAN
+ * \brief Явный отказ: версия кадра вне окна приёмки.
+ *        Payload: `[min u8][max u8]` — окно поддерживаемых версий
+ *        отправителя. Отправляется только для структурно корректного
+ *        кадра; битым кадрам ответа нет (VERSIONING §2.1).
+ * \else
+ * \brief Explicit rejection: the frame version is outside the acceptance
+ *        window. Payload: `[min u8][max u8]` — the sender's supported-version
+ *        window. Sent only for a structurally correct frame; malformed frames
+ *        get no answer (VERSIONING §2.1).
+ * \endif
+ */
+inline constexpr uint8_t kRvErrorUnsupportedVersion = 131;
 
 /**
  * \if RUSSIAN
@@ -247,29 +261,30 @@ struct RendezvousInfo
 
 /**
  * \if RUSSIAN
- * \brief Собрать payload REGISTER (с type-байтом).
+ * \brief Собрать payload REGISTER (с version- и type-байтами).
  * \else
- * \brief Build the REGISTER payload (with the type byte).
+ * \brief Build the REGISTER payload (with the version and type bytes).
  * \endif
  */
 std::vector<uint8_t> encode_register(const RegisterMsg& msg);
 
 /**
  * \if RUSSIAN
- * \brief Разобрать payload REGISTER (ожидается type-байт в начале). Ложь на
- *        повреждённых данных.
+ * \brief Разобрать payload REGISTER (ожидается version- и type-байты в
+ *        начале; неподдерживаемая версия — ложь). Ложь на повреждённых
+ *        данных.
  * \else
- * \brief Parse a REGISTER payload (the type byte is expected first). False
- *        on malformed data.
+ * \brief Parse a REGISTER payload (the version and type bytes are expected
+ *        first; an unsupported version is false). False on malformed data.
  * \endif
  */
 bool decode_register(std::span<const uint8_t> payload, RegisterMsg& out);
 
 /**
  * \if RUSSIAN
- * \brief Собрать payload RENDEZVOUS_REQ (с type-байтом).
+ * \brief Собрать payload RENDEZVOUS_REQ (с version- и type-байтами).
  * \else
- * \brief Build the RENDEZVOUS_REQ payload (with the type byte).
+ * \brief Build the RENDEZVOUS_REQ payload (with the version and type bytes).
  * \endif
  */
 std::vector<uint8_t> encode_rendezvous_req(const std::array<uint8_t, 32>& target_fp);
@@ -285,11 +300,11 @@ bool decode_rendezvous_req(std::span<const uint8_t> payload, std::array<uint8_t,
 
 /**
  * \if RUSSIAN
- * \brief Собрать payload REGISTER_OK (с type-байтом): наблюдаемый TCP-
- *        адрес пира.
+ * \brief Собрать payload REGISTER_OK (с version- и type-байтами):
+ *        наблюдаемый TCP-адрес пира.
  * \else
- * \brief Build the REGISTER_OK payload (with the type byte): the peer's
- *        observed TCP address.
+ * \brief Build the REGISTER_OK payload (with the version and type bytes):
+ *        the peer's observed TCP address.
  * \endif
  */
 std::vector<uint8_t> encode_register_ok(const std::string& host, uint16_t port);
@@ -305,9 +320,9 @@ bool decode_register_ok(std::span<const uint8_t> payload, std::string& host, uin
 
 /**
  * \if RUSSIAN
- * \brief Собрать payload RENDEZVOUS_RSP (с type-байтом).
+ * \brief Собрать payload RENDEZVOUS_RSP (с version- и type-байтами).
  * \else
- * \brief Build the RENDEZVOUS_RSP payload (with the type byte).
+ * \brief Build the RENDEZVOUS_RSP payload (with the version and type bytes).
  * \endif
  */
 std::vector<uint8_t> encode_rendezvous_rsp(const RendezvousInfo& info);
@@ -943,6 +958,16 @@ private:
      * \endif
      */
     std::atomic<bool> stop_{ false };
+    /**
+     * \if RUSSIAN
+     * \brief Флаг «пир говорит неподдерживаемую версию»: фоновый поток
+     *        завершает соединение (см. dispatch).
+     * \else
+     * \brief The "the peer speaks an unsupported version" flag: the
+     *        background thread ends the connection (see dispatch).
+     * \endif
+     */
+    bool version_rejected_ = false;
     /**
      * \if RUSSIAN
      * \brief Флаг «соединение живо» (атомарный).

@@ -17,6 +17,7 @@
 #include "net/rendezvous.h"
 
 #include "log.h"
+#include "protocol/protocol.h"
 
 #include <arpa/inet.h> // inet_ntop, ntohs
 #include <poll.h>
@@ -134,6 +135,7 @@ bool get_string(std::span<const uint8_t> d, std::size_t off, std::string& out)
 std::vector<uint8_t> encode_register(const RegisterMsg& msg)
 {
     std::vector<uint8_t> v;
+    v.push_back(protocol::kProtocolVersion);
     v.push_back(kRvRegister);
     push_fp(v, msg.fp);
     v.push_back(msg.has_udp ? 1 : 0);
@@ -148,22 +150,22 @@ std::vector<uint8_t> encode_register(const RegisterMsg& msg)
 
 bool decode_register(std::span<const uint8_t> payload, RegisterMsg& out)
 {
-    // type(1) || fp(32) || has_udp(1) [|| family(1) || addr(16) || port(2)]
-    if (payload.size() < 34 || payload[0] != kRvRegister)
+    // ver(1) || type(1) || fp(32) || has_udp(1) [|| family(1) || addr(16) || port(2)]
+    if (payload.size() < 35 || !protocol::is_wire_version_supported(payload[0]) || payload[1] != kRvRegister)
         return false;
     RegisterMsg msg{};
-    if (!get_fp(payload, 1, msg.fp))
+    if (!get_fp(payload, 2, msg.fp))
         return false;
-    msg.has_udp = (payload[33] != 0);
+    msg.has_udp = (payload[34] != 0);
     if (msg.has_udp)
     {
-        if (payload.size() < 53)
+        if (payload.size() < 54)
             return false;
-        msg.family = payload[34];
+        msg.family = payload[35];
         if (msg.family != 4 && msg.family != 6)
             return false;
-        std::copy(payload.begin() + 35, payload.begin() + 51, msg.addr.begin());
-        msg.port = get_u16_le(payload, 51);
+        std::copy(payload.begin() + 36, payload.begin() + 52, msg.addr.begin());
+        msg.port = get_u16_le(payload, 52);
     }
     out = msg;
     return true;
@@ -172,6 +174,7 @@ bool decode_register(std::span<const uint8_t> payload, RegisterMsg& out)
 std::vector<uint8_t> encode_rendezvous_req(const std::array<uint8_t, 32>& target_fp)
 {
     std::vector<uint8_t> v;
+    v.push_back(protocol::kProtocolVersion);
     v.push_back(kRvRendezvousReq);
     push_fp(v, target_fp);
     return v;
@@ -179,15 +182,16 @@ std::vector<uint8_t> encode_rendezvous_req(const std::array<uint8_t, 32>& target
 
 bool decode_rendezvous_req(std::span<const uint8_t> payload, std::array<uint8_t, 32>& target_fp)
 {
-    // type(1) || target_fp(32)
-    if (payload.size() < 33 || payload[0] != kRvRendezvousReq)
+    // ver(1) || type(1) || target_fp(32)
+    if (payload.size() < 34 || !protocol::is_wire_version_supported(payload[0]) || payload[1] != kRvRendezvousReq)
         return false;
-    return get_fp(payload, 1, target_fp);
+    return get_fp(payload, 2, target_fp);
 }
 
 std::vector<uint8_t> encode_register_ok(const std::string& host, uint16_t port)
 {
     std::vector<uint8_t> v;
+    v.push_back(protocol::kProtocolVersion);
     v.push_back(kRvRegisterOk);
     push_string(v, host);
     push_u16_le(v, port);
@@ -196,13 +200,14 @@ std::vector<uint8_t> encode_register_ok(const std::string& host, uint16_t port)
 
 bool decode_register_ok(std::span<const uint8_t> payload, std::string& host, uint16_t& port)
 {
-    // type(1) || host_len(u32) || host || port(u16)
-    if (payload.size() < 1 + 4 + 2 || payload[0] != kRvRegisterOk)
+    // ver(1) || type(1) || host_len(u32) || host || port(u16)
+    if (payload.size() < 2 + 4 + 2 || !protocol::is_wire_version_supported(payload[0])
+        || payload[1] != kRvRegisterOk)
         return false;
     std::string parsed_host;
-    if (!get_string(payload, 1, parsed_host))
+    if (!get_string(payload, 2, parsed_host))
         return false;
-    const std::size_t port_off = 1 + 4 + parsed_host.size();
+    const std::size_t port_off = 2 + 4 + parsed_host.size();
     if (port_off + 2 > payload.size())
         return false;
     host = std::move(parsed_host);
@@ -213,6 +218,7 @@ bool decode_register_ok(std::span<const uint8_t> payload, std::string& host, uin
 std::vector<uint8_t> encode_rendezvous_rsp(const RendezvousInfo& info)
 {
     std::vector<uint8_t> v;
+    v.push_back(protocol::kProtocolVersion);
     v.push_back(kRvRendezvousRsp);
     v.push_back(info.found ? 1 : 0);
     push_fp(v, info.target_fp);
@@ -233,24 +239,24 @@ std::vector<uint8_t> encode_rendezvous_rsp(const RendezvousInfo& info)
 
 bool decode_rendezvous_rsp(std::span<const uint8_t> payload, RendezvousInfo& out)
 {
-    // type(1) || found(1) || target_fp(32)
+    // ver(1) || type(1) || found(1) || target_fp(32)
     // if found: has_udp(1) [|| family(1) || addr(16) || port(2)] ||
     //           host_len(u32) || host || port(u16)
-    if (payload.size() < 34 || payload[0] != kRvRendezvousRsp)
+    if (payload.size() < 35 || !protocol::is_wire_version_supported(payload[0]) || payload[1] != kRvRendezvousRsp)
         return false;
     RendezvousInfo info{};
-    info.found = (payload[1] != 0);
-    if (!get_fp(payload, 2, info.target_fp))
+    info.found = (payload[2] != 0);
+    if (!get_fp(payload, 3, info.target_fp))
         return false;
     if (!info.found)
     {
         out = std::move(info);
         return true;
     }
-    if (payload.size() < 35)
+    if (payload.size() < 36)
         return false;
-    info.has_udp    = (payload[34] != 0);
-    std::size_t off = 35;
+    info.has_udp    = (payload[35] != 0);
+    std::size_t off = 36;
     if (info.has_udp)
     {
         if (payload.size() < off + 1 + 16 + 2)
@@ -420,14 +426,35 @@ void RendezvousServer::dispatch_frame(TcpConnection&                        conn
                                       std::size_t                           conn_id,
                                       std::vector<std::array<uint8_t, 32>>& conn_fps)
 {
-    switch (frame[0])
+    if (frame.size() < 2)
+        throw NetError("rendezvous: malformed frame"); // never answer garbage (DDoS)
+    if (!protocol::is_wire_version_supported(frame[0]))
+    {
+        // Structurally correct frame, unsupported version: explicit rejection
+        // (the peer learns our window and that it must upgrade), then close.
+        // Malformed frames get no answer at all (VERSIONING §2.1). The throw
+        // ends the serve loop in handle_connection.
+        if (log::enabled(log::Level::Info))
+            log::info(std::format("rendezvous: rejecting peer v{}: supported versions {}..{}",
+                                  static_cast<int>(frame[0]),
+                                  static_cast<int>(protocol::kMinSupportedProtocolVersion),
+                                  static_cast<int>(protocol::kProtocolVersion)));
+        // Best-effort rejection frame: if the send throws (the peer vanished),
+        // the serve loop ends the connection the same way.
+        conn.send_frame(std::vector<uint8_t>{ protocol::kProtocolVersion,
+                                              kRvErrorUnsupportedVersion,
+                                              protocol::kMinSupportedProtocolVersion,
+                                              protocol::kProtocolVersion });
+        throw NetError("rendezvous: unsupported protocol version");
+    }
+    switch (frame[1])
     {
         case kRvRegister: handle_register(conn, frame, conn_id, conn_fps); break;
         case kRvRendezvousReq: handle_rendezvous_req(conn, frame); break;
         case kRvPing:
             // The send throws if the peer vanished; handle_connection ends
             // the loop.
-            conn.send_frame(std::vector<uint8_t>{ kRvPong });
+            conn.send_frame(std::vector<uint8_t>{ protocol::kProtocolVersion, kRvPong });
             break;
         default: break; // unknown type: ignore
     }
@@ -576,7 +603,7 @@ void RendezvousClient::run()
         {
             try
             {
-                const std::vector<uint8_t> ping{ kRvPing };
+                const std::vector<uint8_t> ping{ protocol::kProtocolVersion, kRvPing };
                 send_frame_locked(ping);
             }
             catch (const NetError&)
@@ -607,6 +634,8 @@ void RendezvousClient::run()
             break; // EOF / a stalled peer / a socket error: the connection is dead
         }
         dispatch(frame);
+        if (version_rejected_)
+            break; // the peer speaks an unsupported version: end the connection
     }
     connected_.store(false);
     cv_.notify_all(); // wake waiters: they return false / nullopt
@@ -616,7 +645,19 @@ void RendezvousClient::dispatch(std::span<const uint8_t> frame)
 {
     if (frame.empty())
         return;
-    switch (frame[0])
+    if (frame.size() < 2 || !protocol::is_wire_version_supported(frame[0]))
+    {
+        // The peer speaks a version we do not understand (or the frame is too
+        // short to carry one): end the connection — run() notices the flag and
+        // stops; the register/lookup waiters get their timeout (VERSIONING
+        // §2.1).
+        if (log::enabled(log::Level::Info))
+            log::info(std::format("rendezvous: closing connection: unsupported protocol version {}",
+                                  frame[0]));
+        version_rejected_ = true;
+        return;
+    }
+    switch (frame[1])
     {
         case kRvRegisterOk:
         {
@@ -642,6 +683,19 @@ void RendezvousClient::dispatch(std::span<const uint8_t> frame)
                 have_rsp_ = true;
                 cv_.notify_all();
             }
+            break;
+        }
+        case kRvErrorUnsupportedVersion:
+        {
+            // The relay rejected our version: log its window (the reason),
+            // then end the connection (VERSIONING §2.1). The frame is
+            // [ver][type][min u8][max u8]; a short one carries no window.
+            if (frame.size() >= 4 && log::enabled(log::Level::Info))
+                log::info(std::format(
+                        "rendezvous: relay rejected our protocol version: it supports {}..{}",
+                        static_cast<int>(frame[2]),
+                        static_cast<int>(frame[3])));
+            version_rejected_ = true;
             break;
         }
         default: break; // PONG (heartbeat answer) and unknown: ignore

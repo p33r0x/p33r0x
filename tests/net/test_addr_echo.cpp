@@ -25,6 +25,7 @@
 // test_util.h provides __asan_default_options (detect_leaks=0) so the ASAN
 // build's discovery does not abort under ptrace-restricted sandboxes.
 #include "common/test_util.h"
+#include "protocol/protocol.h"
 
 #include <gtest/gtest.h>
 
@@ -34,7 +35,8 @@
 #include <thread>
 #include <vector>
 
-namespace net = p33r0x::net;
+namespace net      = p33r0x::net;
+namespace protocol = p33r0x::protocol;
 using testutil::bytes;
 
 TEST(AddrEcho, QueryRoundTrip)
@@ -84,6 +86,32 @@ TEST(AddrEcho, MalformedRequestIgnored)
     EXPECT_EQ(server.echo_count(), 1u);
 }
 
+TEST(AddrEcho, UnsupportedVersionIgnored)
+{
+    const net::AddrEchoServer server("127.0.0.1", 0);
+    const net::UdpSocket      client = net::UdpSocket::bind("127.0.0.1", 0);
+    // A well-formed request whose version is not supported: the server must
+    // ignore it (VERSIONING §2.1).
+    std::vector<uint8_t> req;
+    req.push_back(0x45); // magic 0x50335245, little-endian
+    req.push_back(0x52);
+    req.push_back(0x33);
+    req.push_back(0x50);
+    req.push_back(static_cast<uint8_t>(protocol::kProtocolVersion + 1)); // too new
+    req.insert(req.end(), 8, 0);                                         // txid
+    client.send_to("127.0.0.1", server.port(), req);
+    client.set_timeouts(0, 300);
+    std::vector<uint8_t> data;
+    std::string          host;
+    uint16_t             port = 0;
+    EXPECT_FALSE(client.recv_from(data, host, port)); // no answer
+    EXPECT_EQ(server.echo_count(), 0u);
+    // The server is still alive: a valid query works right after.
+    net::ObservedAddr observed;
+    ASSERT_TRUE(net::query_observed_addr_on(client, "127.0.0.1", server.port(), 2000, observed));
+    EXPECT_EQ(server.echo_count(), 1u);
+}
+
 TEST(AddrEcho, NoServerTimesOut)
 {
     uint16_t dead_port = 0;
@@ -104,28 +132,29 @@ TEST(AddrEcho, ForgedResponseRejected)
     // reports no answer.
     const net::UdpSocket fake = net::UdpSocket::bind("127.0.0.1", 0);
     fake.set_timeouts(0, 2000);
-    std::thread responder([&fake] {
-        std::vector<uint8_t> req;
-        std::string          h;
-        uint16_t             p = 0;
-        if (fake.recv_from(req, h, p))
-        {
-            net::ObservedAddr       forged;
-            forged.family           = 4;
-            forged.addr[0]          = 10;
-            forged.addr[3]          = 1;
-            forged.port             = 4200;
-            std::vector<uint8_t>    address;
-            net::encode_observed_addr(forged, address);
-            std::vector<uint8_t> resp;
-            resp.assign(net::kAddrEchoTxIdSize, 0); // WRONG txid
-            resp.insert(resp.end(), address.begin(), address.end());
-            fake.send_to(h, p, resp);
-        }
-    });
+    std::thread responder(
+            [&fake]
+            {
+                std::vector<uint8_t> req;
+                std::string          h;
+                uint16_t             p = 0;
+                if (fake.recv_from(req, h, p))
+                {
+                    net::ObservedAddr forged;
+                    forged.family  = 4;
+                    forged.addr[0] = 10;
+                    forged.addr[3] = 1;
+                    forged.port    = 4200;
+                    std::vector<uint8_t> address;
+                    net::encode_observed_addr(forged, address);
+                    std::vector<uint8_t> resp;
+                    resp.assign(net::kAddrEchoTxIdSize, 0); // WRONG txid
+                    resp.insert(resp.end(), address.begin(), address.end());
+                    fake.send_to(h, p, resp);
+                }
+            });
     net::ObservedAddr out;
-    EXPECT_FALSE(
-        net::query_observed_addr("127.0.0.1", 0, "127.0.0.1", fake.local_port(), 1000, out));
+    EXPECT_FALSE(net::query_observed_addr("127.0.0.1", 0, "127.0.0.1", fake.local_port(), 1000, out));
     responder.join();
 }
 

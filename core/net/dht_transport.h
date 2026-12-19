@@ -114,7 +114,21 @@ enum class DhtRpcType : uint8_t
      * \brief GET response: whether a record was found (+ it, if found).
      * \endif
      */
-    GetResp = 6
+    GetResp = 6,
+    /**
+     * \if RUSSIAN
+     * \brief Явный отказ: версия запроса вне окна приёмки.
+     *        Payload: `[min u8][max u8]` — окно поддерживаемых версий
+     *        отправителя. Отправляется только для структурно корректного
+     *        запроса; битым запросам ответа нет (VERSIONING §2.1).
+     * \else
+     * \brief Explicit rejection: the request version is outside the
+     *        acceptance window. Payload: `[min u8][max u8]` — the sender's
+     *        supported-version window. Sent only for a structurally correct
+     *        request; malformed requests get no answer (VERSIONING §2.1).
+     * \endif
+     */
+    ErrorUnsupportedVersion = 8
 };
 
 /**

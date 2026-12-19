@@ -16,6 +16,8 @@
 
 #include "net/udp_reliable.h"
 
+#include "protocol/protocol.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -64,6 +66,7 @@ std::vector<uint8_t> encode_reliable_data(uint32_t seq, std::span<const uint8_t>
 {
     std::vector<uint8_t> pkt;
     pkt.reserve(kReliableHeaderSize + payload.size());
+    pkt.push_back(protocol::kProtocolVersion);
     pkt.push_back(static_cast<uint8_t>(ReliableType::Data));
     put_u32_le(pkt, seq);
     put_u32_le(pkt, 0); // ack: unused for Data
@@ -75,6 +78,7 @@ std::vector<uint8_t> encode_reliable_ack(uint32_t ack_seq)
 {
     std::vector<uint8_t> pkt;
     pkt.reserve(kReliableHeaderSize);
+    pkt.push_back(protocol::kProtocolVersion);
     pkt.push_back(static_cast<uint8_t>(ReliableType::Ack));
     put_u32_le(pkt, 0); // seq: unused for Ack
     put_u32_le(pkt, ack_seq);
@@ -85,6 +89,7 @@ std::vector<uint8_t> encode_reliable_keepalive()
 {
     std::vector<uint8_t> pkt;
     pkt.reserve(kReliableHeaderSize);
+    pkt.push_back(protocol::kProtocolVersion);
     pkt.push_back(static_cast<uint8_t>(ReliableType::Keepalive));
     put_u32_le(pkt, 0);
     put_u32_le(pkt, 0);
@@ -95,13 +100,15 @@ bool decode_reliable_packet(std::span<const uint8_t> data, ReliablePacket& out)
 {
     if (data.size() < kReliableHeaderSize)
         return false;
-    const uint8_t  type = data[0];
+    if (!protocol::is_wire_version_supported(data[0]))
+        return false; // unsupported version (VERSIONING §2.1)
+    const uint8_t  type = data[1];
     ReliablePacket pkt;
     if (type == static_cast<uint8_t>(ReliableType::Data))
     {
         pkt.type = ReliableType::Data;
-        pkt.seq  = get_u32_le(data, 1);
-        pkt.ack  = get_u32_le(data, 5);
+        pkt.seq  = get_u32_le(data, 2);
+        pkt.ack  = get_u32_le(data, 6);
         pkt.payload.assign(data.begin() + kReliableHeaderSize, data.end());
         out = std::move(pkt);
         return true;
@@ -109,8 +116,8 @@ bool decode_reliable_packet(std::span<const uint8_t> data, ReliablePacket& out)
     if (type == static_cast<uint8_t>(ReliableType::Ack))
     {
         pkt.type = ReliableType::Ack;
-        pkt.seq  = get_u32_le(data, 1);
-        pkt.ack  = get_u32_le(data, 5);
+        pkt.seq  = get_u32_le(data, 2);
+        pkt.ack  = get_u32_le(data, 6);
         out      = std::move(pkt);
         return true;
     }
@@ -127,6 +134,7 @@ std::vector<uint8_t> encode_punch(std::span<const uint8_t> fp32, uint64_t nonce)
 {
     std::vector<uint8_t> pkt;
     pkt.reserve(kPunchPacketSize);
+    pkt.push_back(protocol::kProtocolVersion);
     pkt.push_back(static_cast<uint8_t>(ReliableType::Punch));
     pkt.insert(pkt.end(), fp32.begin(), fp32.end());
     for (int shift = 0; shift < 64; shift += 8)
@@ -138,13 +146,15 @@ bool decode_punch(std::span<const uint8_t> data, PunchPacket& out)
 {
     if (data.size() != kPunchPacketSize)
         return false;
-    if (data[0] != static_cast<uint8_t>(ReliableType::Punch))
+    if (!protocol::is_wire_version_supported(data[0]))
+        return false; // unsupported version (VERSIONING §2.1)
+    if (data[1] != static_cast<uint8_t>(ReliableType::Punch))
         return false;
     PunchPacket pp{};
-    std::copy(data.begin() + 1, data.begin() + 1 + 32, pp.fp.begin());
+    std::copy(data.begin() + 2, data.begin() + 2 + 32, pp.fp.begin());
     uint64_t nonce = 0;
     for (std::size_t i = 0; i < 8; ++i)
-        nonce |= static_cast<uint64_t>(data[33 + i]) << (i * 8);
+        nonce |= static_cast<uint64_t>(data[34 + i]) << (i * 8);
     pp.nonce = nonce;
     out      = pp; // trivially copyable: no move needed
     return true;
@@ -361,7 +371,8 @@ void ReliableUdpConnection::run()
         const uint64_t now = now_ms();
         if (recv_ok)
         {
-            if (!data.empty() && data[0] == static_cast<uint8_t>(ReliableType::Punch))
+            if (data.size() >= 2 && protocol::is_wire_version_supported(data[0])
+                && data[1] == static_cast<uint8_t>(ReliableType::Punch))
             {
                 handle_punch(data, host, port);
             }

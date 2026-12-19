@@ -19,8 +19,9 @@
  * \file
  * \brief STUN-подобный сервис наблюдения адреса (PLAN §5.2, шаг A).
  *
- * Клиент отправляет на сервер короткий запрос-магию; сервер отвечает
- * наблюдаемым адресом отправителя (family + байты адреса + порт) — ровно то,
+ * Клиент отправляет на сервер короткий запрос (магия + версия + txid);
+ * сервер отвечает наблюдаемым адресом отправителя (family + байты адреса +
+ * порт) — ровно то,
  * что видит его NAT. Это «mapped address» из STUN (RFC 5389), но без его
  * атрибутов: сеть закрытая, интероп не нужен. Два порта одного сервера
  * позволяют зондировать тип NAT (nat_probe.h). Сервер (AddrEchoServer)
@@ -29,8 +30,9 @@
  * \file
  * \brief A STUN-like observed-address service (PLAN §5.2, step A).
  *
- * The client sends a short magic request; the server answers with the
- * sender's observed address (family + address bytes + port) — exactly what
+ * The client sends a short request (magic + version + txid); the server
+ * answers with the sender's observed address (family + address bytes + port)
+ * — exactly what
  * its NAT sees. This is the STUN "mapped address" (RFC 5389) without its
  * attributes: the network is closed, no interop is needed. Two ports of one
  * server allow probing the NAT type (nat_probe.h). The server
@@ -79,12 +81,12 @@ inline constexpr std::size_t kAddrEchoTxIdSize = 8;
 
 /**
  * \if RUSSIAN
- * \brief Размер запроса: magic(4) + txid(8) = 12 байт.
+ * \brief Размер запроса: magic(4) + version(1) + txid(8) = 13 байт.
  * \else
- * \brief The request size: magic(4) + txid(8) = 12 bytes.
+ * \brief The request size: magic(4) + version(1) + txid(8) = 13 bytes.
  * \endif
  */
-inline constexpr std::size_t kAddrEchoRequestSize = 4 + kAddrEchoTxIdSize;
+inline constexpr std::size_t kAddrEchoRequestSize = 4 + 1 + kAddrEchoTxIdSize;
 
 /**
  * \if RUSSIAN
@@ -99,9 +101,13 @@ inline constexpr std::size_t kAddrEchoAddressSize = 19;
 
 /**
  * \if RUSSIAN
- * \brief Полный размер ответа: txid(8) + address(19) = 27 байт.
+ * \brief Полный размер ответа: txid(8) + address(19) = 27 байт. Версия в
+ *        ответе не дублируется: формат ответа следует версии запроса
+ *        (VERSIONING §2.1).
  * \else
- * \brief The full answer size: txid(8) + address(19) = 27 bytes.
+ * \brief The full answer size: txid(8) + address(19) = 27 bytes. The answer
+ *        carries no version of its own: its format follows the request's
+ *        version (VERSIONING §2.1).
  * \endif
  */
 inline constexpr std::size_t kAddrEchoResponseSize = kAddrEchoTxIdSize + kAddrEchoAddressSize;
@@ -194,15 +200,15 @@ bool decode_observed_addr(std::span<const uint8_t> data, ObservedAddr& out);
  * \brief Запросить наблюдаемый адрес у host:port через готовый сокет.
  *
  * Сокет должен быть привязан (один и тот же сокет для нескольких запросов —
- * так зондируется тип NAT). Отправляет запрос-магию, ждёт ответ до
- * timeout_ms. Возвращает true и заполняет out при успешном ответе; false при
+ * так зондируется тип NAT). Отправляет запрос (магия + версия + txid), ждёт
+ * ответ до timeout_ms. Возвращает true и заполняет out при успешном ответе; false при
  * таймауте или повреждённом ответе. Бросает NetError при ошибке сокета.
  * \else
  * \brief Query the observed address at host:port through an existing socket.
  *
  * The socket must be bound (the same socket for several queries — that is
- * how the NAT type is probed). Sends the magic request, waits for the answer
- * up to timeout_ms. Returns true and fills out on a good answer; false on a
+ * how the NAT type is probed). Sends the request (magic + version + txid),
+ * waits for the answer up to timeout_ms. Returns true and fills out on a good answer; false on a
  * timeout or a malformed answer. Throws NetError on a socket error.
  * \endif
  */
@@ -233,7 +239,8 @@ bool query_observed_addr(const std::string& local_host,
  * \brief UDP-сервис, отвечающий наблюдаемым адресом отправителя (PLAN §5.2).
  *
  * Конструктор привязывает сокет и запускает фоновый поток: валидный
- * запрос-магия -> ответ с адресом отправителя; прочее игнорируется.
+ * запрос (магия + поддерживаемая версия) -> ответ с адресом отправителя;
+ * прочее игнорируется.
  * Не копируется и не перемещается (поток ссылается на *this); деструктор
  * останавливает поток.
  * \else
@@ -241,8 +248,8 @@ bool query_observed_addr(const std::string& local_host,
  *        (PLAN §5.2).
  *
  * The constructor binds the socket and starts the background thread: a
- * valid magic request -> an answer with the sender's address; anything else
- * is ignored. Non-copyable and non-movable (the thread refers to *this); the
+ * valid request (magic + a supported version) -> an answer with the sender's
+ * address; anything else is ignored. Non-copyable and non-movable (the thread refers to *this); the
  * destructor stops the thread.
  * \endif
  */

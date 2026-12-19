@@ -17,6 +17,7 @@
 #include "net/dht_transport.h"
 
 #include "log.h"
+#include "protocol/protocol.h"
 
 #include <poll.h>
 
@@ -44,9 +45,10 @@ constexpr int kServerIoTimeoutMs = 30000;
 // 30 s receive timeout.
 constexpr int kPollWindowMs = 200;
 
-// Request header: the rpc type (1 byte) followed by the sender's node_id
-// (32 bytes), so the server can learn the requesting peer. The payload follows.
-constexpr std::size_t kRequestHeaderSize = 1 + dht::NodeId::kSize;
+// Request header: the wire version (1 byte), the rpc type (1 byte) followed
+// by the sender's node_id (32 bytes), so the server can learn the requesting
+// peer. The payload follows.
+constexpr std::size_t kRequestHeaderSize = 2 + dht::NodeId::kSize;
 
 // The RPC type name for a log line ("find_nodes"/"store"/"get").
 const char* rpc_type_name(uint8_t type)
@@ -129,6 +131,47 @@ bool read_contact(std::span<const uint8_t> data, std::size_t& off, dht::NodeCont
     return read_endpoint(data, off, out.endpoint);
 }
 
+// --- version rejection (VERSIONING §2.1) ---
+//
+// A structurally correct request whose version is outside the acceptance
+// window gets an explicit rejection frame
+// `[ver][ErrorUnsupportedVersion][min u8][max u8]`, then the connection
+// closes: the peer learns it must upgrade, not that something is broken.
+// A malformed request (short header) gets no answer at all — never answer
+// garbage (DDoS / noise).
+
+// Server side: log the rejection and send the error frame. The send throws
+// if the peer vanished; serve_one_request's caller contains it.
+void send_version_rejection(const TcpConnection& conn, uint8_t peer_version)
+{
+    if (log::enabled(log::Level::Info))
+        log::info(std::format("dht: rejecting peer v{}: supported versions {}..{}",
+                              static_cast<int>(peer_version),
+                              static_cast<int>(protocol::kMinSupportedProtocolVersion),
+                              static_cast<int>(protocol::kProtocolVersion)));
+    std::vector<uint8_t> resp;
+    resp.push_back(protocol::kProtocolVersion);
+    resp.push_back(static_cast<uint8_t>(DhtRpcType::ErrorUnsupportedVersion));
+    resp.push_back(protocol::kMinSupportedProtocolVersion);
+    resp.push_back(protocol::kProtocolVersion);
+    conn.send_frame(resp);
+}
+
+// Client side: if the answer is a rejection frame, log the peer's window and
+// return true (the caller then fails the RPC as usual).
+bool log_version_rejection(std::span<const uint8_t> resp)
+{
+    if (resp.size() < 4)
+        return false;
+    if (static_cast<DhtRpcType>(resp[1]) != DhtRpcType::ErrorUnsupportedVersion)
+        return false;
+    if (log::enabled(log::Level::Info))
+        log::info(std::format("dht: peer rejected our protocol version: it supports {}..{}",
+                              static_cast<int>(resp[2]),
+                              static_cast<int>(resp[3])));
+    return true;
+}
+
 } // namespace
 
 // --- TcpTransport (client) ---
@@ -147,15 +190,20 @@ std::vector<dht::NodeContact> TcpTransport::find_nodes(const dht::NodeContact& p
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
+        req.push_back(protocol::kProtocolVersion);
         req.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeReq));
         push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         push_node_id(req, target);
         push_u16_le(req, static_cast<uint16_t>(k)); // k is a bucket size (<= 256 in practice)
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
-        if (resp.empty() || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::FindNodeResp)
+        if (resp.size() < 2 || !protocol::is_wire_version_supported(resp[0]))
             return {};
-        std::size_t off   = 1;
+        if (log_version_rejection(resp))
+            return {};
+        if (static_cast<DhtRpcType>(resp[1]) != DhtRpcType::FindNodeResp)
+            return {};
+        std::size_t off   = 2;
         uint16_t    count = 0;
         if (!read_u16_le(resp, off, count))
             return {};
@@ -183,15 +231,20 @@ bool TcpTransport::store(const dht::NodeContact& peer, const dht::Record& record
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
+        req.push_back(protocol::kProtocolVersion);
         req.push_back(static_cast<uint8_t>(DhtRpcType::StoreReq));
         push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         const std::vector<uint8_t> rw = record.to_wire();
         req.insert(req.end(), rw.begin(), rw.end());
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
-        if (resp.size() < 2 || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::StoreResp)
+        if (resp.size() < 3 || !protocol::is_wire_version_supported(resp[0]))
             return false;
-        return resp[1] != 0;
+        if (log_version_rejection(resp))
+            return false;
+        if (static_cast<DhtRpcType>(resp[1]) != DhtRpcType::StoreResp)
+            return false;
+        return resp[2] != 0;
     }
     catch (const NetError&)
     {
@@ -206,15 +259,20 @@ bool TcpTransport::get_record(const dht::NodeContact& peer, const dht::NodeId& k
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
         std::vector<uint8_t> req;
+        req.push_back(protocol::kProtocolVersion);
         req.push_back(static_cast<uint8_t>(DhtRpcType::GetReq));
         push_node_id(req, local_id_); // the sender's id (the server learns the peer)
         push_node_id(req, key);
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
-        if (resp.size() < 2 || static_cast<DhtRpcType>(resp[0]) != DhtRpcType::GetResp || resp[1] == 0)
+        if (resp.size() < 3 || !protocol::is_wire_version_supported(resp[0]))
+            return false;
+        if (log_version_rejection(resp))
+            return false;
+        if (static_cast<DhtRpcType>(resp[1]) != DhtRpcType::GetResp || resp[2] == 0)
             return false;
         dht::Record                    rec;
-        const std::span<const uint8_t> body(resp.begin() + 2, resp.end());
+        const std::span<const uint8_t> body(resp.begin() + 3, resp.end());
         if (!dht::Record::from_wire(body, rec))
             return false;
         out = std::move(rec);
@@ -366,11 +424,18 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     if (!readable)
         return; // stopped or the connection is gone; drop it without a response
     const std::vector<uint8_t> req = conn.recv_frame();
-    // The request carries the sender's node_id right after the rpc type; learn
-    // this peer (its observed connection address) so the routing table picks up
-    // live nodes from incoming traffic.
+    // The request carries the sender's node_id right after the version and
+    // rpc type bytes; learn this peer (its observed connection address) so the
+    // routing table picks up live nodes from incoming traffic.
     if (req.size() < kRequestHeaderSize)
-        return; // malformed: no response, the peer sees a close
+        return; // malformed: no response, the peer sees a close (never answer garbage)
+    if (!protocol::is_wire_version_supported(req[0]))
+    {
+        // Correctly framed request, unsupported version: explicit rejection,
+        // then the connection closes (VERSIONING §2.1).
+        send_version_rejection(conn, req[0]);
+        return;
+    }
     std::vector<uint8_t> resp;
     std::string          peer_host;
     uint16_t             peer_port = 0;
@@ -383,7 +448,7 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
         // OUTSIDE the lock, so a slow peer cannot hold up the others (audit M3).
         // DhtNode is itself thread-safe; node_mutex_ keeps one request atomic.
         const std::lock_guard<std::mutex> lock(node_mutex_);
-        std::size_t                       off = 1;
+        std::size_t                       off = 2;
         if (read_node_id(req, off, sender_id))
         {
             have_sender = true;
@@ -397,7 +462,7 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     if (log::enabled(log::Level::Debug))
     {
         log::debug(std::format("dht: {} rpc from {}{}",
-                               rpc_type_name(req[0]),
+                               rpc_type_name(req[1]),
                                have_sender ? sender_id.to_hex().substr(0, 16) : std::string("?"),
                                peer_host.empty() ? std::string()
                                                  : " at " + peer_host + ":" + std::to_string(peer_port)));
@@ -409,7 +474,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
 {
     if (req.size() < kRequestHeaderSize)
         return false;
-    switch (static_cast<DhtRpcType>(req[0]))
+    switch (static_cast<DhtRpcType>(req[1]))
     {
         case DhtRpcType::FindNodeReq:
         {
@@ -419,6 +484,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
             if (!read_node_id(req, off, target) || !read_u16_le(req, off, k))
                 return false;
             const std::vector<dht::NodeContact> contacts = node_.rpc_find_nodes(target, k);
+            resp.push_back(protocol::kProtocolVersion);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeResp));
             push_u16_le(resp, static_cast<uint16_t>(contacts.size()));
             for (const dht::NodeContact& c : contacts)
@@ -432,6 +498,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
             if (!dht::Record::from_wire(body, rec))
                 return false;
             const bool accepted = node_.rpc_store(rec);
+            resp.push_back(protocol::kProtocolVersion);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::StoreResp));
             resp.push_back(accepted ? 1 : 0);
             return true;
@@ -444,6 +511,7 @@ bool DhtTcpServer::dispatch_request(const std::vector<uint8_t>& req, std::vector
                 return false;
             dht::Record rec;
             const bool  found = node_.rpc_get(key, rec);
+            resp.push_back(protocol::kProtocolVersion);
             resp.push_back(static_cast<uint8_t>(DhtRpcType::GetResp));
             resp.push_back(found ? 1 : 0);
             if (found)
