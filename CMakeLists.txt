@@ -80,21 +80,36 @@ endif()
 
 option(P33R0X_BUILD_TESTS "Build p33r0x tests" ON)
 
-find_package(OpenSSL REQUIRED)
-# yaml-cpp parses the bootstrap config (YAML); available as dev-libs/yaml-cpp.
-find_package(yaml-cpp REQUIRED)
-# spdlog backs the relayd daemon's logging (console/syslog/file sinks);
-# available as dev-libs/spdlog.
-find_package(spdlog REQUIRED)
+# Doc-only configure: skip every dependency check and every build target,
+# leaving only the Doxygen targets below — the documentation site and quick
+# doc checks use it (no OpenSSL/yaml-cpp/spdlog/GTest needed, nothing is
+# compiled; tests and NLS are skipped as well).
+option(P33R0X_DOCS_ONLY
+        "Configure only for the Doxygen documentation (no dependencies, no build targets)"
+        OFF)
+if(P33R0X_DOCS_ONLY)
+  message(STATUS "Doc-only configure: only the 'doc' targets are available")
+endif()
+
+if(NOT P33R0X_DOCS_ONLY)
+  find_package(OpenSSL REQUIRED)
+  # yaml-cpp parses the bootstrap config (YAML); available as
+  # dev-libs/yaml-cpp.
+  find_package(yaml-cpp REQUIRED)
+  # spdlog backs the relayd daemon's logging (console/syslog/file sinks);
+  # available as dev-libs/spdlog.
+  find_package(spdlog REQUIRED)
+endif()
 
 # ---------------------------------------------------------------------------
 # NLS (gettext localization). When the tools and libintl are available,
 # gettext() translates through the "p33r0x" domain; otherwise it is the
-# identity function and the 'po' subdirectory is skipped.
+# identity function and the 'po' subdirectory is skipped. The doc-only
+# configure skips NLS entirely.
 # ---------------------------------------------------------------------------
 option(P33R0X_ENABLE_NLS "Enable NLS (gettext) localization" ON)
 set(P33R0X_NLS OFF)
-if(P33R0X_ENABLE_NLS)
+if(NOT P33R0X_DOCS_ONLY AND P33R0X_ENABLE_NLS)
   find_program(P33R0X_MSGFMT msgfmt)
   find_program(P33R0X_XGETTEXT xgettext)
   find_program(P33R0X_MSGMERGE msgmerge)
@@ -114,15 +129,17 @@ if(P33R0X_ENABLE_NLS)
   endif()
 endif()
 
-add_subdirectory(core)
-if(P33R0X_NLS)
-  add_subdirectory(po)
-endif()
-add_subdirectory(cli)
+if(NOT P33R0X_DOCS_ONLY)
+  add_subdirectory(core)
+  if(P33R0X_NLS)
+    add_subdirectory(po)
+  endif()
+  add_subdirectory(cli)
 
-if(P33R0X_BUILD_TESTS)
-  enable_testing()
-  add_subdirectory(tests)
+  if(P33R0X_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------
