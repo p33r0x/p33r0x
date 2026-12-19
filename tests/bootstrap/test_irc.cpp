@@ -468,3 +468,29 @@ TEST(IrcDiscover, UnreachableBotYieldsNothing)
     cfg.channel = "#p33r0x";
     EXPECT_TRUE(bootstrap::irc_discover(cfg).empty());
 }
+
+// A crafted PING carrying an embedded CR must not be echoed verbatim: the
+// token would split the PONG into a second IRC line emitted under our own
+// (possibly SASL-authenticated) identity (audit). The answer falls back to
+// the fixed token; a normal token is echoed unchanged.
+TEST(IrcConnection, CraftedPingTokenIsNotEchoed)
+{
+    const net::TcpListener   listener = net::TcpListener::listen_on("127.0.0.1", 0);
+    bootstrap::IrcConnection irc =
+            bootstrap::IrcConnection(net::TcpConnection::connect_to("127.0.0.1", listener.port()));
+    irc.set_timeouts(1000, 2000);
+    bootstrap::IrcConnection peer = bootstrap::IrcConnection(listener.accept_one());
+    peer.set_timeouts(1000, 2000);
+
+    // Crafted PING: the embedded CR would spawn "JOIN #evil" as a second line.
+    ASSERT_TRUE(irc.answer_ping("PING x\rJOIN #evil"));
+    std::string line;
+    ASSERT_TRUE(peer.recv_line(line));
+    EXPECT_EQ(line, "PONG p33r0x");
+    EXPECT_FALSE(peer.recv_line(line)); // no injected second line
+
+    // A normal token is echoed unchanged.
+    ASSERT_TRUE(irc.answer_ping("PING :challenge"));
+    ASSERT_TRUE(peer.recv_line(line));
+    EXPECT_EQ(line, "PONG challenge");
+}

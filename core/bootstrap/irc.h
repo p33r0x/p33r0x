@@ -332,11 +332,16 @@ public:
 
     /**
      * \if RUSSIAN
-     * \brief Если строка — PING, отправить PONG (эхо токена). Возвращает true,
-     *        если это был PING.
+     * \brief Если строка — PING, отправить PONG (эхо токена). Токен с CR/LF/NUL
+     *        заменяется фиксированным: crafted-PING от враждебного сервера (или
+     *        MITM на чистом TCP) не должен порождать лишние IRC-строки от нашего
+     *        имени (аудит). Возвращает true, если это был PING.
      * \else
-     * \brief If the line is a PING, send a PONG (echoing the token). Returns true
-     *        when it was a PING.
+     * \brief If the line is a PING, send a PONG (echoing the token). A token
+     *        carrying CR/LF/NUL is replaced by the fixed one: a crafted PING
+     *        from a hostile server (or a MITM on plain TCP) must not spawn
+     *        extra IRC lines under our identity (audit). Returns true when it
+     *        was a PING.
      * \endif
      */
     bool answer_ping(const std::string& line) const;

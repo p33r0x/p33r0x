@@ -339,6 +339,14 @@ bool IrcConnection::answer_ping(const std::string& line) const
         rest.remove_prefix(1);
     if (rest.empty())
         rest = "p33r0x";
+    // Audit: never echo a token carrying CR/LF/NUL — recv_line strips only a
+    // trailing CR, so an embedded one would split the PONG into a second IRC
+    // line emitted under our own (possibly SASL-authenticated) identity. A
+    // crafted PING from a hostile server (or a MITM on plain TCP) falls back
+    // to the fixed token.
+    if (rest.find('\r') != std::string_view::npos || rest.find('\n') != std::string_view::npos
+        || rest.find('\0') != std::string_view::npos)
+        rest = "p33r0x";
     try
     {
         std::string pong{ "PONG " };
