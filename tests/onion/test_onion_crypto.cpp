@@ -38,64 +38,6 @@ onion::LayerKeys make_test_keys()
     return keys;
 }
 
-// A single onion layer built by A for the target hop B, on the wire:
-// header(eph_pub||ver||nonce) || ct_tag. The test re-derives B's keys from
-// the wire and peels it; a third party must not be able to.
-struct BuiltLayer
-{
-    std::vector<uint8_t> wire;      // header || ct_tag
-    std::vector<uint8_t> pt;        // the original layer plaintext
-    crypto::KeyPair      b;         // the target hop's long-term key
-    std::vector<uint8_t> eph_a_pub; // the layer's ephemeral public key
-    std::vector<uint8_t> salt;      // the circuit salt
-};
-
-BuiltLayer build_layer()
-{
-    BuiltLayer            L;
-    const crypto::KeyPair eph_a = crypto::KeyPair::generate();
-    L.b                         = crypto::KeyPair::generate();
-    const dht::NodeId b_id      = dht::node_id_from_public_key(L.b);
-    L.salt                      = test_salt();
-    L.eph_a_pub                 = eph_a.pub_raw();
-    L.pt                        = bytes("relay-data-and-inner-payload");
-    const auto           nonce  = onion::random_nonce();
-    std::vector<uint8_t> header;
-    header.insert(header.end(), L.eph_a_pub.begin(), L.eph_a_pub.end());
-    header.push_back(onion::kLayerVersion);
-    header.insert(header.end(), nonce.begin(), nonce.end());
-    const std::span<const uint8_t> aad(header.data(), header.size());
-    const auto keys_a = onion::derive_layer_keys(eph_a, L.b, 1, b_id, L.eph_a_pub, L.salt);
-    const auto ct_tag = onion::seal_layer(keys_a, nonce, aad, L.pt);
-    L.wire            = std::move(header);
-    L.wire.insert(L.wire.end(), ct_tag.begin(), ct_tag.end());
-    return L;
-}
-
-// The wire layer's clear parts: the nonce, the aad (the whole header) and the
-// sealed ct||tag. Spans point into the wire bytes.
-struct ParsedLayer
-{
-    std::span<const uint8_t> nonce;
-    std::span<const uint8_t> aad;
-    std::span<const uint8_t> ct_tag;
-};
-
-ParsedLayer parse_layer(std::span<const uint8_t> wire)
-{
-    return ParsedLayer{ wire.subspan(protocol::kPublicKeySize + 1, protocol::kNonceSize),
-                        wire.first(onion::kLayerHeaderSize),
-                        wire.subspan(onion::kLayerHeaderSize) };
-}
-
-// The target hop B's layer keys, re-derived from the wire parts as B does it.
-onion::LayerKeys target_hop_keys(const BuiltLayer& L)
-{
-    const auto eph_a_public = crypto::KeyPair::public_from_raw(L.eph_a_pub);
-    const auto b_id         = dht::node_id_from_public_key(L.b);
-    return onion::derive_layer_keys(L.b, eph_a_public, 1, b_id, L.eph_a_pub, L.salt);
-}
-
 } // namespace
 
 TEST(OnionCrypto, RandomNonceIsSizedAndVaries)
@@ -239,52 +181,61 @@ TEST(OnionCrypto, ShuffleDistributionVariesWithKey)
     EXPECT_GT(positions.size(), 16u); // well spread, not constant
 }
 
-TEST(OnionCrypto, TargetHopPeelsItsOwnLayer)
+TEST(OnionCrypto, SealOpenRoundTripAndWrongHopFails)
 {
-    const auto                     L = build_layer();
-    const std::span<const uint8_t> wire(L.wire.data(), L.wire.size());
-    const auto                     parsed = parse_layer(wire);
-    const auto                     keys_b = target_hop_keys(L);
-    const auto opened = onion::open_layer(keys_b, parsed.nonce, parsed.aad, parsed.ct_tag);
-    EXPECT_EQ(opened, L.pt); // B recovers the plaintext
-}
+    // A seals a layer to B; B opens it (ECDH-symmetric keys), a third party C
+    // cannot (a wrong ECDH gives a wrong K -> tag mismatch, self-authentication,
+    // ONION §5). Uses an arbitrary aad — the wire layout is tested separately.
+    const crypto::KeyPair      eph_a     = crypto::KeyPair::generate();
+    const crypto::KeyPair      b         = crypto::KeyPair::generate();
+    const crypto::KeyPair      c         = crypto::KeyPair::generate();
+    const dht::NodeId          b_id      = dht::node_id_from_public_key(b);
+    const auto                 salt      = test_salt();
+    const auto                 eph_a_pub = eph_a.pub_raw();
+    const std::vector<uint8_t> pt        = bytes("the-layer-plaintext");
+    const auto                 nonce     = onion::random_nonce();
+    const std::vector<uint8_t> aad       = bytes("arbitrary-aad-bytes");
 
-TEST(OnionCrypto, WrongHopCannotPeel)
-{
-    const auto                     L = build_layer();
-    const std::span<const uint8_t> wire(L.wire.data(), L.wire.size());
-    const auto                     parsed = parse_layer(wire);
-    // A third party C peels with its own private key: a wrong ECDH gives a
-    // wrong K, so the AEAD tag does not match (self-authentication, ONION §5).
-    const auto c            = crypto::KeyPair::generate();
-    const auto eph_a_public = crypto::KeyPair::public_from_raw(L.eph_a_pub);
-    const auto b_id         = dht::node_id_from_public_key(L.b);
-    const auto keys_c = onion::derive_layer_keys(c, eph_a_public, 1, b_id, L.eph_a_pub, L.salt);
-    EXPECT_THROW(onion::open_layer(keys_c, parsed.nonce, parsed.aad, parsed.ct_tag), crypto::CryptoError);
+    // A's keys (builder) equal B's keys (target): ECDH symmetry.
+    const auto keys_a       = onion::derive_layer_keys(eph_a, b, 1, b_id, eph_a_pub, salt);
+    const auto eph_a_public = crypto::KeyPair::public_from_raw(eph_a_pub);
+    const auto keys_b       = onion::derive_layer_keys(b, eph_a_public, 1, b_id, eph_a_pub, salt);
+    EXPECT_EQ(keys_a.K, keys_b.K);
+
+    const auto ct_tag = onion::seal_layer(keys_a, nonce, aad, pt);
+    EXPECT_EQ(onion::open_layer(keys_b, nonce, aad, ct_tag), pt); // B recovers it
+
+    const auto keys_c = onion::derive_layer_keys(c, eph_a_public, 1, b_id, eph_a_pub, salt);
+    EXPECT_THROW(onion::open_layer(keys_c, nonce, aad, ct_tag), crypto::CryptoError);
 }
 
 TEST(OnionCrypto, LayerTamperingIsDetected)
 {
-    const auto                     L = build_layer();
-    const std::span<const uint8_t> wire(L.wire.data(), L.wire.size());
-    const auto                     parsed = parse_layer(wire);
-    const auto                     keys_b = target_hop_keys(L);
-    EXPECT_NO_THROW(onion::open_layer(keys_b, parsed.nonce, parsed.aad, parsed.ct_tag));
+    const crypto::KeyPair      a      = crypto::KeyPair::generate();
+    const crypto::KeyPair      peer   = crypto::KeyPair::generate();
+    const dht::NodeId          id     = dht::node_id_from_public_key(peer);
+    const auto                 salt   = test_salt();
+    const auto                 keys   = onion::derive_layer_keys(a, peer, 1, id, a.pub_raw(), salt);
+    const auto                 nonce  = onion::random_nonce();
+    const std::vector<uint8_t> aad    = bytes("arbitrary-aad-bytes");
+    const std::vector<uint8_t> pt     = bytes("the-layer-plaintext");
+    const auto                 ct_tag = onion::seal_layer(keys, nonce, aad, pt);
+    EXPECT_NO_THROW(onion::open_layer(keys, nonce, aad, ct_tag));
 
     // A tampered ciphertext.
-    std::vector<uint8_t> bad_ct(parsed.ct_tag.begin(), parsed.ct_tag.end());
+    std::vector<uint8_t> bad_ct(ct_tag);
     bad_ct[bad_ct.size() / 2] ^= 0x01;
-    EXPECT_THROW(onion::open_layer(keys_b, parsed.nonce, parsed.aad, bad_ct), crypto::CryptoError);
+    EXPECT_THROW(onion::open_layer(keys, nonce, aad, bad_ct), crypto::CryptoError);
 
     // A wrong nonce (it is covered by the MAC).
-    std::vector<uint8_t> bad_nonce(parsed.nonce.begin(), parsed.nonce.end());
+    std::vector<uint8_t> bad_nonce(nonce);
     bad_nonce[0] ^= 0x01;
-    EXPECT_THROW(onion::open_layer(keys_b, bad_nonce, parsed.aad, parsed.ct_tag), crypto::CryptoError);
+    EXPECT_THROW(onion::open_layer(keys, bad_nonce, aad, ct_tag), crypto::CryptoError);
 
     // A tampered AAD.
-    std::vector<uint8_t> bad_aad(parsed.aad.begin(), parsed.aad.end());
+    std::vector<uint8_t> bad_aad(aad);
     bad_aad[0] ^= 0x01;
-    EXPECT_THROW(onion::open_layer(keys_b, parsed.nonce, bad_aad, parsed.ct_tag), crypto::CryptoError);
+    EXPECT_THROW(onion::open_layer(keys, nonce, bad_aad, ct_tag), crypto::CryptoError);
 }
 
 TEST(OnionCrypto, RepadToPadsToFixedSize)

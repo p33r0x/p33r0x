@@ -116,6 +116,15 @@ target_include_directories(test_onion_crypto PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_crypto)
 
+# Onion packet framing: the wire layer layout, the relay peel, the re-pad to the
+# fixed size and the "a hop sees only the next hop" property.
+add_executable(test_onion_packet onion/test_onion_packet.cpp)
+target_link_libraries(test_onion_packet PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_packet PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_packet)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest

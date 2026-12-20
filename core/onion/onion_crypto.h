@@ -74,22 +74,32 @@ inline constexpr uint8_t kLayerVersion = 1;
 
 /**
  * \if RUSSIAN
- * \brief Размер открытого заголовка слоя: eph_pub(128) + ver(1) + nonce(16)
- *        = 145 байт. Он же AAD слоя (аутентифицирует заголовок).
+ * \brief Размер открытого заголовка слоя: eph_pub(128) + ver(1) + hop(1)
+ *        + block_len(2) + nonce(16) = 148 байт. Он же AAD слоя (аутентифицирует
+ *        заголовок). block_len нужен реле, чтобы найти свой ct в repadded-
+ *        пакете (первый hop снимает слой во весь пакет, остальные — нет).
  * \else
- * \brief The clear layer header size: eph_pub(128) + ver(1) + nonce(16)
- *        = 145 bytes. It is also the layer AAD (authenticates the header).
+ * \brief The clear layer header size: eph_pub(128) + ver(1) + hop(1)
+ *        + block_len(2) + nonce(16) = 148 bytes. It is also the layer AAD
+ *        (authenticates the header). block_len lets a relay find its ct in a
+ *        repadded packet (the first hop peels the whole packet, the others
+ *        do not).
  * \endif
  */
-inline constexpr std::size_t kLayerHeaderSize = protocol::kPublicKeySize + 1 + protocol::kNonceSize; // 145
+inline constexpr std::size_t kLayerHeaderSize =
+        protocol::kPublicKeySize + 1 + 1 + 2 + protocol::kNonceSize; // 148
 
 /**
  * \if RUSSIAN
- * \brief Размер соли цепочки (circuit_salt), байт: случайна на цепочку,
- *        домен-разделение ключей между цепочками.
+ * \brief Размер соли вывода ключей слоя, байт (32). На шаге framing —
+ *        фиксированная протокольная соль: stateless-реле видят только свой
+ *        заголовок, а домен-разделение обеспечивает свежий per-packet eph_pub
+ *        в info (плюс высокоэнтропийный секрет ecdh).
  * \else
- * \brief The circuit salt size, bytes: random per circuit, domain-separates
- *        the keys between circuits.
+ * \brief The layer key-derivation salt size, bytes (32). At the framing step
+ *        it is a fixed protocol salt: stateless relays see only their own
+ *        header, and domain separation is provided by the fresh per-packet
+ *        eph_pub in info (plus the high-entropy ecdh secret).
  * \endif
  */
 inline constexpr std::size_t kCircuitSaltSize = 32;

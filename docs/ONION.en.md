@@ -53,7 +53,7 @@ Consequences of model A (forced, not choices):
   and reassembled.
 - **Stateless relays** ⟺ the key material rides in every packet (eph_pub
   128 B per hop) ⟺ overhead ~192 B/hop ⟺ chains are limited to **2–3 hops**
-  (configurable 2–7, but the overhead dictates a small N for the fixed size).
+  (configurable 2–5 — 7 hops do not fit, §6; the overhead dictates a small N).
 - Less anonymous than a long chain: 2–3 hops between A and the recipient.
 
 **relayd roles** (PLAN §5.3): intro/rendezvous (exists), onion-hop (new,
@@ -164,11 +164,13 @@ sealed_i = AEAD_{K_i, MAC_i}(nonce_i(16), aad=hdr_i, ct = relay_data_i || layer_
 **Property:** hop i sees only `eph_pub_i`, `relay_data_i` (next-hop) and the
 encrypted inner; it does not see the payload, nor the path beyond hop i+1.
 
-> **Open (fixed by test vectors in the crypto core):** the exact byte layout
-> of `hdr_i`/`relay_data_i`/`padding_i` and the **shift/unshuffle + re-pad
-> algorithm** that holds the fixed size along the whole chain (§7). The
-> structure and invariants are given here; the bytes — with invertibility /
-> distribution tests.
+> **Layout (fixed at step 3, `core/onion/onion_packet`, frozen by test
+> vectors):** `hdr_i = eph_pub(128) || ver(1) || hop(1) || block_len(u16 LE)
+> || nonce(16)` = 148 B (also the AAD); `block_i = relay_data_i || inner_i ||
+> padding_i`; `relay_data_i` is the `Endpoint` wire format (the next hop).
+> `block_len` lets a relay find its ct in a repadded packet. The
+> shift/unshuffle + re-pad algorithm (fixed size) — §7, Fisher-Yates on a
+> keystream.
 
 ## 6. Packet and size
 
@@ -177,14 +179,18 @@ encrypted inner; it does not see the payload, nor the path beyond hop i+1.
   UDP = 1232) → **it does not fragment on any conforming path**; over
   Ethernet (1500) too, with headroom. IP fragmentation leaks + is often
   dropped — we avoid it.
-- Model A overhead for 2–3 hops: ~192 B/hop (eph_pub 128 + nonce 16 + tag 32
-  + relay_data ~16) → 384–576 B; the payload share ~656–848 B.
+- Model A overhead: a 148 B header (eph_pub 128 + ver 1 + hop 1 + block_len
+  2 + nonce 16) + a 32 B tag = 180 B/hop + relay_data (~11 B). Payload by hop
+  count: ~850 B (2), ~660 B (3), ~470 B (4), ~280 B (5), ~90 B (6),
+  **7 hops — do not fit** (the payload would be negative). So chains are
+  effectively **2–5** (in practice 2–3).
 
-**The unit is the packet** (there are no 512 B cells — model A, §2). A
-message larger than one packet's payload is **split** across several onion
-packets (each carries a fragment + a sequence in the innermost payload) +
-**reassembled** at the recipient. The packet = the fragmentation unit (an
-analogue of Tor cells, but as a self-contained onion packet).
+**The unit is the packet** (there are no 512 B cells — model A, §2). An
+onion packet carries an **opaque payload** (a session-envelope fragment).
+**Fragmentation / sequencing / reassembly live at the session layer** (step-3
+decision; §13: reliability above onion) — onion only provides the payload
+capacity. The session splits a message larger than the payload across several
+onion packets and reassembles it at the recipient.
 
 **Size constancy:** the packet is 1232 B **along the whole path**
 (A → ... → recipient). Relays **re-pad** the inner to 1232 B after peeling a
@@ -229,7 +235,8 @@ an upgrade if a bias is ever found.
 builds every packet for it:
 1. **Hop selection:** A samples relays from the DHT (signed addr records
    `{node_id, pub, onion_addr, advertised_ip}` — §10), filters a common /24
-   (where possible, `advertised_ip`), takes N (2–3, configurable 2–7).
+   (where possible, `advertised_ip`), takes N (2–3, configurable 2–5 —
+   7 hops do not fit the fixed size, §6).
 2. **Authentication:** a hop's pub — from its signed record; node_id
    possession is PoP-verified (§3). A does not build a chain through hops
    without PoP.
@@ -403,7 +410,10 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    HKDF/hop + AEAD + **shuffle** (test vectors for invertibility/
    distribution/fixed size frozen). The "a hop peels only its own layer"
    test is in place.
-3. **Packet framing** (1232 B, fragment/reassemble).
+3. **Packet framing** — ✅ implemented (`core/onion/onion_packet`): the layer
+   wire layout (a header with block_len+hop), peel (relay) and wrap_layer
+   (builder), the re-pad to 1232 B, the fixed salt. Fragmentation/reassembly —
+   the session layer (step 8). 7 hops do not fit — effectively 2–5 (§6).
 4. **Chain construction** (client: hop selection, /24, eph keys, cumulative
    wrapping) + an in-memory test (a hop sees only the next-hop).
 5. **Onion-hop in relayd** (decrypt-one-layer, forward, policy) + the "a
