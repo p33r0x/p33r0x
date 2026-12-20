@@ -198,22 +198,26 @@ padding so that (a) the packet holds the fixed 1232 B size when a layer is
 peeled (re-pad), (b) the payload's position inside the block changes per
 layer — protection against padding-oracle and size/shape analysis.
 
-**Approach (fixed in the crypto core with test vectors):** a keyed
-permutation on Kuznechik-CTR — shift_i + K_i drive a keystream that
-rearranges the padding (a bijection: format-preserving permutation /
-cycle-joining or a bias-free Fisher-Yates on the keystream). Test
-requirements:
+**Approach (implemented in `core/onion`, frozen by test vectors):**
+Fisher-Yates on a domain-separated keystream
+`kdf(ikm=shift_i, salt=K_i, info="p33r0x onion v1 shuffle v1", 4*n)` —
+a simplified keyed per-layer permutation (see "Simplification" below).
+Index i takes keystream u32 #(n-1-i), `j = u32 mod (i+1)`,
+swap(block[i], block[j]); the reverse pass applies the same swaps in
+reverse order (the same keystream). Test requirements (met in
+`test_onion_crypto`):
 - **invertibility:** unshuffle(shuffle(x)) == x for arbitrary x;
 - **fixed size:** the output is always 1232 B (the re-pad is correct);
 - **distribution:** the permutation is uniformly distributed (a bench/stat
   test for deviations);
 - **key dependence:** different shift_i → different permutations.
 
-**An acceptable simplification (noted for review):** if the full
-Sphinx-faithful shuffle proves overly complex/biased — an **simplified
-keyed per-layer permutation** is acceptable (still giving fixed-size +
-position obfuscation, but not 1:1 Sphinx). The decision — by the test-vector
-results; fixed in the crypto-core doc.
+**Simplification (decision taken):** the **simplified keyed per-layer
+permutation** (Fisher-Yates on a keystream) is implemented, not the full
+Sphinx-faithful shuffle: it gives fixed-size + position obfuscation and
+invertibility (test vectors frozen), at the price of a modular shift
+(~uniform) instead of 1:1 Sphinx. Full Sphinx-faithful / cycle-joining —
+an upgrade if a bias is ever found.
 
 > Honestly: this is the most capricious element of the phase-3 crypto core
 > (bijectivity + distribution + invertibility). Separate test vectors are
@@ -395,9 +399,10 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    nonce||pub signature + hard gating (silent close on failure);
    "PoP required / not required" tests (bad signature / foreign node_id /
    replay), bump v3.
-2. **The onion crypto core** — layers + HKDF/hop + AEAD + **shuffle** (test
-   vectors for invertibility/distribution/fixed size). The "a hop peels only
-   its own layer" test.
+2. **The onion crypto core** — ✅ implemented (`core/onion`): layers +
+   HKDF/hop + AEAD + **shuffle** (test vectors for invertibility/
+   distribution/fixed size frozen). The "a hop peels only its own layer"
+   test is in place.
 3. **Packet framing** (1232 B, fragment/reassemble).
 4. **Chain construction** (client: hop selection, /24, eph keys, cumulative
    wrapping) + an in-memory test (a hop sees only the next-hop).

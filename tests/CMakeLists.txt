@@ -107,6 +107,15 @@ target_include_directories(test_dht_transport PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_dht_transport)
 
+# Onion routing crypto core: layer key derivation (ECDHE -> kdf), shuffle and
+# AEAD layer wrapping (the onion phase-3 foundation).
+add_executable(test_onion_crypto onion/test_onion_crypto.cpp)
+target_link_libraries(test_onion_crypto PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_crypto PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_crypto)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest
