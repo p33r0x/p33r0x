@@ -672,6 +672,41 @@ msgstr "send_to: сокет закрыт"
 msgid "recv_from: socket closed"
 msgstr "recv_from: сокет закрыт"
 
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:154
+#, c++-format
+msgid "guards: damaged line {0} in {1}"
+msgstr "guards: повреждённая строка {0} в {1}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:158
+#, c++-format
+msgid "guards: invalid node_id in line {0}"
+msgstr "guards: неверный node_id в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:162
+#, c++-format
+msgid "guards: invalid pub in line {0}"
+msgstr "guards: неверный pub в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:165
+#, c++-format
+msgid "guards: invalid onion host in line {0}"
+msgstr "guards: неверный onion-хост в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:170
+#, c++-format
+msgid "guards: invalid onion port in line {0}"
+msgstr "guards: неверный onion-порт в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:174
+#, c++-format
+msgid "guards: invalid advertised ip in line {0}"
+msgstr "guards: неверный advertised ip в строке {0}"
+
+#: /home/alexxy/Develop/p33r0x/p33r0x/core/onion/guard_store.cpp:178
+#, c++-format
+msgid "guards: invalid selected_ms in line {0}"
+msgstr "guards: неверный selected_ms в строке {0}"
+
 #: /home/alexxy/Develop/p33r0x/p33r0x/core/protocol/handshake.cpp:43
 msgid "handshake: wrong hs_init field size"
 msgstr "handshake: неверный размер поля hs_init"

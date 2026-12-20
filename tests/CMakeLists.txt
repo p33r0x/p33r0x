@@ -161,6 +161,16 @@ target_include_directories(test_onion_e2e PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_e2e)
 
+# Guard store (ONION.md §11): the guard state file (round-trip, damaged lines,
+# TTL drop) and ensure_guards — /24-diverse selection from onion descriptors
+# resolved over the DHT (local store only).
+add_executable(test_onion_guard_store onion/test_onion_guard_store.cpp)
+target_link_libraries(test_onion_guard_store PRIVATE p33r0x_core GTest::gtest
+                           GTest::gtest_main)
+target_include_directories(test_onion_guard_store PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_guard_store)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest

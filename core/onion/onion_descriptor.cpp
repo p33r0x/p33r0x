@@ -27,6 +27,11 @@ namespace p33r0x::onion
 namespace
 {
 
+// The domain tag of the onion-descriptor record key namespace (the
+// "p33r0x/nodeid/v1" pattern: separates key spaces so an identity node_id can
+// never collide with another record's key). ONION.md sec. 10.
+constexpr std::string_view kOnionKeyTag = "p33r0x/onion/v1";
+
 // Little-endian u16 codec (local to this module, as in peer_addr.cpp).
 void put_u16_le(std::vector<uint8_t>& out, uint16_t v)
 {
@@ -38,6 +43,17 @@ uint16_t get_u16_le(std::span<const uint8_t> data, std::size_t off)
 { return static_cast<uint16_t>(data[off] | (static_cast<uint16_t>(data[off + 1]) << 8)); }
 
 } // namespace
+
+dht::NodeId onion_descriptor_key(const dht::NodeId& node_id)
+{
+    // streebog-256(tag || node_id): a separate key namespace, so a relay's
+    // descriptor does not collide with its addr record (one value per key).
+    std::vector<uint8_t> input;
+    input.reserve(kOnionKeyTag.size() + dht::NodeId::kSize);
+    input.insert(input.end(), kOnionKeyTag.begin(), kOnionKeyTag.end());
+    input.insert(input.end(), node_id.bytes().begin(), node_id.bytes().end());
+    return dht::NodeId::from_data(input);
+}
 
 bool encode_onion_descriptor(const OnionDescriptor& descriptor, std::vector<uint8_t>& out)
 {
@@ -87,7 +103,7 @@ dht::Record make_onion_descriptor_record(const crypto::KeyPair& owner,
                                          uint64_t               ttl_ms)
 {
     dht::Record record;
-    record.key = dht::node_id_from_public_key(owner);
+    record.key = onion_descriptor_key(dht::node_id_from_public_key(owner));
     record.pub = owner.pub_raw(); // the owner's key travels inside the record
     if (!encode_onion_descriptor(descriptor, record.value))
         throw std::invalid_argument("make_onion_descriptor_record: descriptor host/ip too long");
@@ -96,31 +112,45 @@ dht::Record make_onion_descriptor_record(const crypto::KeyPair& owner,
     return record;
 }
 
+std::optional<ResolvedOnionDescriptor> resolve_onion_descriptor(dht::DhtNode&      node,
+                                                                const dht::NodeId& node_id,
+                                                                uint64_t           now_ms)
+{
+    const std::optional<dht::Record> found = node.lookup(onion_descriptor_key(node_id));
+    if (!found)
+        return std::nullopt;
+    const dht::Record& record = *found;
+    // Self-contained ownership binding (no contact key): the signature must be
+    // valid under the pub the record carries, and that pub must yield the
+    // expected node_id. A first-writer attack under the victim's derived key
+    // fails the node_id(pub) compare (the attacker cannot forge the pub's hash).
+    if (!record.verify())
+        return std::nullopt; // signature does not match the carried pub
+    if (dht::node_id_from_public_key(record.pub) != node_id)
+        return std::nullopt; // not the expected owner's record
+    if (record.expired(now_ms))
+        return std::nullopt;
+    ResolvedOnionDescriptor resolved;
+    resolved.pub = record.pub;
+    if (!decode_onion_descriptor(record.value, resolved.descriptor))
+        return std::nullopt;
+    return resolved;
+}
+
 std::optional<OnionDescriptor> lookup_onion_descriptor(dht::DhtNode&          node,
                                                        const dht::NodeId&     peer_key,
                                                        const crypto::KeyPair& peer_public,
                                                        uint64_t               now_ms)
 {
-    const std::optional<dht::Record> found = node.lookup(peer_key);
-    if (!found)
+    const std::optional<ResolvedOnionDescriptor> resolved =
+            resolve_onion_descriptor(node, peer_key, now_ms);
+    if (!resolved)
         return std::nullopt;
-    const dht::Record& record = *found;
-    // Ownership binding (as lookup_peer_addr): the signature must be valid under
-    // the pub it carries, that pub must be the expected contact's key, and the
-    // key must be the node_id derived from pub. A first-writer attack under the
-    // victim's node_id fails the pub compare.
-    if (record.pub != peer_public.pub_raw())
-        return std::nullopt; // not the expected owner's record
-    if (!record.verify())
-        return std::nullopt; // signature does not match the carried pub
-    if (record.key != dht::node_id_from_public_key(record.pub))
-        return std::nullopt; // key/pub mismatch (defense in depth)
-    if (record.expired(now_ms))
+    // Contact binding (as lookup_peer_addr): the resolved owner must be the
+    // expected contact's key, not merely some key that hashes to peer_key.
+    if (resolved->pub != peer_public.pub_raw())
         return std::nullopt;
-    OnionDescriptor value{};
-    if (!decode_onion_descriptor(record.value, value))
-        return std::nullopt;
-    return value;
+    return resolved->descriptor;
 }
 
 } // namespace p33r0x::onion

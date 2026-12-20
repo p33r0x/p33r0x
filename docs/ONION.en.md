@@ -277,10 +277,23 @@ A new relayd role (PLAN §5.3): **decrypt-one-layer + forward, stateless**.
 ## 10. Intro points and recipient reachability
 
 **The recipient** publishes an **onion descriptor** in the DHT:
-`{node_id, pub, onion_addr (the address of its intro point), advertised_ip,
-ttl}`, signed by the identity key (like an addr record, §3 PoP validates
-possession). `onion_addr` — the recipient intro point's reachable onion
-address (the address through which one can reach the recipient via a chain).
+`{key, pub, value={onion_addr, advertised_ip}, sig, expires_at}`, signed by
+the identity key (like an addr record, §3 PoP validates possession).
+`onion_addr` — the recipient intro point's reachable onion address (the
+address through which one can reach the recipient via a chain). **The record
+key is derived**: `onion_descriptor_key(node_id) = streebog("p33r0x/onion/v1"
+|| node_id)` — a separate key namespace, because the DHT stores one value per
+key and a relay's `node_id` key is taken by its addr record (a descriptor
+under the same key would overwrite it). The consumer computes the key from the
+owner's known node_id; the signature binds the key to the pub, and
+`node_id(pub)` is checked against the expected one — a self-contained
+resolution (`resolve_onion_descriptor`, no contact-book key: this is how guard
+relays are looked up).
+
+**A relay** (when the DHT role and `advertise_host` are on) also publishes
+**its own** descriptor in the DHT by the same mechanism
+(`{onion_addr = advertise_host:onion_port, advertised_ip}`), refreshed once per
+TTL/2 — clients sample relays from the DHT as guard candidates (§11).
 
 **The sender** A:
 1. Resolves the recipient's address (by fp/name — the existing lookup, §10
@@ -301,12 +314,20 @@ on the entry: an attacker cannot "flood" relays hoping to become A's entry on
 each launch).
 
 **Mechanism (Tor-style, simplified for v1):**
-- A keeps a **small set of guards** (e.g. 3), chosen from PoP-authenticated
-  relays, /24-diverse.
-- **File state** (decision Q3): the guard set persists in a local file
-  `{node_id, selected_ms}` + a guard TTL (configurable, days–weeks) — after
-  the contacts/keystore pattern (read/write a small file + check expiry). On
-  start: load (if not expired); if there are < N guards — pick fresh.
+- A keeps a **small set of guards** (3 by default — `kDefaultGuardCount`),
+  chosen from PoP-authenticated relays, /24-diverse.
+- **File state** (decision Q3, implemented — `core/onion/guard_store`): the
+  guard set persists in a local file (the contacts pattern), each guard in
+  full: `{node_id, pub, onion_addr, advertised_ip, selected_ms}`
+  (tab-separated fields; the chain is built without re-lookup). The guard TTL
+  is 7 days by default (`kDefaultGuardTtlMs`, configurable, days–weeks).
+  `ensure_guards`: drops the expired (the TTL counts from `selected_ms`) and,
+  if there are < N guards, tops up: for each known `node_id` (bootstrap/DNS
+  seed) it self-containedly resolves the relay's descriptor from the DHT
+  (`resolve_onion_descriptor`: signature + `node_id(pub)` + expiry) and picks
+  from the resolved ones /24-diversely (`select_onion_hops`). The candidate
+  list (which relays to try) is on the caller's side (the full ctl integration
+  is step 8).
 - **The entry of every new chain = a guard from the set** (not a random
   relay).
 - The inner hops (H2..HN) — from the DHT sampling (not guards).
@@ -392,7 +413,8 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
   invertibility/distribution/fixed-size tests.
 - `circuit_salt` + the exact kdf `info` format (§4) — the crypto core.
 - The session-reliability mechanism over UDP (§13) + the TCP fallback (§13).
-- The recipient onion-descriptor format (§10) + its place in the DHT.
+- The recipient onion-descriptor format (§10, the derived record key) + its
+  place in the DHT.
 
 **Phase boundaries (PLAN §11):**
 - Phase 3: onion chains, stateless relays, intro points, guards, PoP, 1-1
@@ -418,8 +440,8 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    cumulative wrap of a fixed packet from hops (build_onion_packet, a fresh
    eph per layer), the /24 hop selection from a candidate list
    (select_onion_hops); the in-memory "a hop sees only the next-hop" test is
-   in place. Sampling the relays from the DHT — the §10/step-6 step (onion
-   descriptors {onion_addr, advertised_ip} are not published yet).
+   in place. Sampling the guards from the DHT — step 7 (ensure_guards); the
+   inner-hop selection from the DHT — step 8.
 5. **Onion-hop in relayd** — ✅ implemented (`core/onion/onion_relay` + relayd
    wiring, onion port 4205/udp): decrypt-one-layer + forward, stateless;
    policy (rate limit + single-threaded); the "a relay does not see the
@@ -432,7 +454,14 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    recipient receives the message FROM the last relay, not from A. The session
    envelope (e2e payload) and the production intro endpoint — step 8; here the
    payload is a placeholder.
-7. **Guards** (file + TTL) + chain TTL/re-creation.
+7. **Guards** — ✅ implemented (`core/onion/guard_store`): GuardStore (file,
+   the full record `{node_id, pub, onion_addr, advertised_ip, selected_ms}`,
+   the contacts pattern) + `ensure_guards` (drop the expired by TTL, top up
+   /24-diversely from the DHT-descriptor resolution); relayd publishes its own
+   onion descriptor in the DHT (the derived key — no collision with the addr
+   record), re-published once per TTL/2. Tests: file round-trip/corruption/TTL,
+   diversity/top-up/spoofing/expiry. The ctl integration + the chain
+   TTL/re-creation — step 8.
 8. **Hybrid + ctl** (direct if possible, else onion; the always-onion option;
    the indicator) + session reliability over UDP.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation

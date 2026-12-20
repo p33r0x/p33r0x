@@ -29,6 +29,11 @@
 //     same hex64 that goes into the DNS-seed manifest.
 //   - addr-echo (`addr_echo.enabled`): a STUN-like UDP observed-address service
 //     (PLAN §5.2 step A).
+//   - onion-hop (`onion.enabled`, ONION.md §9): receives onion packets on a UDP
+//     port, peels its own layer and forwards the inner to the next hop. When
+//     the DHT role is on and `dht.advertise_host` is set, the relay also
+//     publishes its own onion descriptor (ONION.md §10-11) under a derived key,
+//     so clients can sample it as a guard relay.
 //
 // Configuration: a YAML file (default /etc/p33r0x/relayd.yaml; the built-in
 // defaults are used when the file is missing). A missing explicit --config PATH
@@ -58,6 +63,7 @@
 #include "net/peer_addr.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
+#include "onion/onion_descriptor.h"
 #include "onion/onion_relay.h"
 #include "p33r0x_git_hash.h"
 
@@ -828,6 +834,12 @@ struct DhtMaintParams
     uint16_t dht_port;
     /** \if RUSSIAN \brief Интервал цикла обслуживания, мс. \else \brief The maintenance-cycle interval, ms. \endif */
     uint32_t interval_ms;
+    /** \if RUSSIAN \brief Публиковать ли свой onion-дескриптор (DHT + onion роли включены, advertise_host задан). \else \brief Whether to publish the relay's own onion descriptor (DHT + onion roles on, advertise_host set). \endif */
+    bool publish_onion_descriptor = false;
+    /** \if RUSSIAN \brief Идентичность onion-роли — для подписи своего дескриптора (nullptr — не публиковать). \else \brief The onion role's identity, for signing its own descriptor (nullptr — do not publish). \endif */
+    const crypto::KeyPair* onion_identity = nullptr;
+    /** \if RUSSIAN \brief Порт onion-роли (фактический забинченный). \else \brief The onion role's port (the actually bound one). \endif */
+    uint16_t onion_port = 0;
 };
 
 /**
@@ -882,6 +894,7 @@ void dht_maintenance_loop(const DhtMaintParams& p)
 {
     constexpr uint32_t kPollMs      = 200;
     uint64_t           next_publish = 0; // publish on the first cycle (prompt at startup)
+    uint64_t           next_onion   = 0; // onion descriptor: first cycle too
     while (!g_stop.load())
     {
         try
@@ -905,6 +918,25 @@ void dht_maintenance_loop(const DhtMaintParams& p)
                             "dht: cannot publish addr record: bad advertise_host {}", p.advertise_host));
                 }
                 next_publish = now + net::kPeerAddrRefreshMs;
+            }
+            if (p.publish_onion_descriptor && p.onion_identity != nullptr && now >= next_onion)
+            {
+                // The relay's own onion descriptor (ONION.md §10-11), under a
+                // derived key so it does not collide with the addr record above
+                // (one value per key in the DHT store). Clients resolve it by
+                // the relay's node_id and sample it as a guard.
+                onion::OnionDescriptor descriptor;
+                descriptor.onion_addr    = dht::Endpoint{ p.advertise_host, p.onion_port };
+                descriptor.advertised_ip = p.advertise_host;
+                p.node->store(onion::make_onion_descriptor_record(
+                        *p.onion_identity, descriptor, now, onion::kOnionDescriptorTtlMs));
+                // Operational telemetry (plain English): the descriptor is live.
+                if (logging::enabled(logging::Level::Debug))
+                    logging::debug(std::format("dht: published onion descriptor {}: {}:{}",
+                                               dht::node_id_from_public_key(*p.onion_identity).to_hex(),
+                                               p.advertise_host,
+                                               p.onion_port));
+                next_onion = now + (onion::kOnionDescriptorTtlMs / 2);
             }
             p.node->replicate_stored();
         }
@@ -1097,7 +1129,10 @@ int main(int argc, char** argv)
         // Onion-hop role (optional; UDP, ONION §9): peels its own layer and
         // forwards the inner to the next hop. The relay's identity is loaded
         // here (the same file the DHT role uses); onion_identity is declared
-        // first so it outlives the server (the server borrows the key).
+        // first so it outlives the server (the server borrows the key). When
+        // the DHT role is on and dht.advertise_host is set, the maintenance
+        // loop also publishes the relay's own onion descriptor (ONION §10-11)
+        // under a derived key, so clients can sample it as a guard.
         std::unique_ptr<crypto::KeyPair>       onion_identity;
         std::unique_ptr<onion::OnionHopServer> onion_server;
         if (cfg.onion.enabled)
@@ -1117,9 +1152,21 @@ int main(int argc, char** argv)
         // All fallible construction is done; start the DHT threads.
         if (dht_server)
         {
-            const DhtMaintParams maint{ dht_node.get(),         &dht_transport->identity(),
-                                        cfg.dht.advertise_host, cfg.dht.advertise_port,
-                                        cfg.dht.port,           cfg.dht.refresh_interval_ms };
+            // The onion descriptor is published only when both roles are on and
+            // a public advertise_host is set (the descriptor needs a reachable
+            // onion address). onion_server->port() is the actually bound port
+            // (the config port may be 0 = ephemeral).
+            const bool publish_onion =
+                    cfg.onion.enabled && onion_server != nullptr && !cfg.dht.advertise_host.empty();
+            const DhtMaintParams maint{ dht_node.get(),
+                                        &dht_transport->identity(),
+                                        cfg.dht.advertise_host,
+                                        cfg.dht.advertise_port,
+                                        cfg.dht.port,
+                                        cfg.dht.refresh_interval_ms,
+                                        publish_onion,
+                                        publish_onion ? onion_identity.get() : nullptr,
+                                        static_cast<uint16_t>(publish_onion ? onion_server->port() : 0) };
             start_dht_threads(dht_server.get(), maint, dht_thread, dht_maint_thread);
         }
 

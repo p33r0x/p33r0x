@@ -51,8 +51,11 @@ addr_echo:
 
 # onion-hop role (ONION.md §9, phase 3): receives onion packets on a UDP port,
 # peels its own layer and forwards the inner to the next hop (stateless). It
-# uses the node identity (`identity.path` above) for peeling. Onion packets are
-# built by clients routing through onion chains (phase 3, in progress).
+# uses the node identity (`identity.path` above) for peeling. When the DHT role
+# is on and `dht.advertise_host` is set, the relay also publishes its own onion
+# descriptor (ONION.md §10-11) under a derived key, refreshed every TTL/2, so
+# clients can sample it as a guard relay. Onion packets are built by clients
+# routing through onion chains (phase 3, in progress).
 onion:
   enabled: false           # set true to run the onion-hop role (needs identity.path)
   host: "0.0.0.0"          # onion-port listen address
