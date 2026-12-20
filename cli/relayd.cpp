@@ -986,19 +986,19 @@ int main(int argc, char** argv)
         // Everything fallible is constructed here; the threads start only after all
         // servers are up (below), so a bind failure cannot strand a running thread.
         // Destruction order: the transport outlives the node, the node the server.
+        // The transport owns the node's signing identity (PoP); maintenance borrows it.
         std::unique_ptr<net::TcpTransport> dht_transport;
-        std::unique_ptr<crypto::KeyPair> dht_identity; // kept alive: maintenance signs the addr record
         std::unique_ptr<dht::DhtNode>      dht_node;
         std::unique_ptr<net::DhtTcpServer> dht_server;
         std::thread                        dht_thread;       // serving RPCs
         std::thread                        dht_maint_thread; // background maintenance
         if (cfg.dht.enabled)
         {
-            dht_identity = std::make_unique<crypto::KeyPair>(load_identity(cfg.identity));
-            const dht::NodeId node_id = dht::node_id_from_public_key(*dht_identity);
-            // The transport signs every request with the node's id, so peers the
-            // seed queries (and the seed itself, when others query it) learn it.
-            dht_transport = std::make_unique<net::TcpTransport>(node_id);
+            // The transport owns the identity and signs every request with it
+            // (PoP), so peers the seed queries (and the seed itself, when others
+            // query it) learn its node_id and can verify it.
+            dht_transport = std::make_unique<net::TcpTransport>(load_identity(cfg.identity));
+            const dht::NodeId   node_id = dht::node_id_from_public_key(dht_transport->identity());
             const dht::Endpoint endpoint{ cfg.dht.host, cfg.dht.port };
             dht_node = std::make_unique<dht::DhtNode>(node_id, *dht_transport, cfg.dht.k, nullptr, endpoint);
             const std::size_t joined   = dht_node->join(cfg.dht.bootstrap);
@@ -1038,7 +1038,7 @@ int main(int argc, char** argv)
         // All fallible construction is done; start the DHT threads.
         if (dht_server)
         {
-            const DhtMaintParams maint{ dht_node.get(),         dht_identity.get(),
+            const DhtMaintParams maint{ dht_node.get(),         &dht_transport->identity(),
                                         cfg.dht.advertise_host, cfg.dht.advertise_port,
                                         cfg.dht.port,           cfg.dht.refresh_interval_ms };
             start_dht_threads(dht_server.get(), maint, dht_thread, dht_maint_thread);

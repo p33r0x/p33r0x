@@ -16,6 +16,8 @@
 
 #include "net/dht_transport.h"
 
+#include "crypto/gost.h"
+#include "dht/node_id.h"
 #include "log.h"
 #include "protocol/protocol.h"
 
@@ -45,10 +47,12 @@ constexpr int kServerIoTimeoutMs = 30000;
 // 30 s receive timeout.
 constexpr int kPollWindowMs = 200;
 
-// Request header: the wire version (1 byte), the rpc type (1 byte) followed
-// by the sender's node_id (32 bytes), so the server can learn the requesting
-// peer. The payload follows.
-constexpr std::size_t kRequestHeaderSize = 2 + dht::NodeId::kSize;
+// Request header (PoP, v3): the wire version (1 byte), the rpc type (1 byte),
+// the sender's node_id (32 bytes), the sender's public key (128 bytes) and the
+// signature over nonce||pub (128 bytes), so the server can learn the requesting
+// peer and verify it possesses the node_id's private key. The payload follows.
+constexpr std::size_t kRequestHeaderSize =
+        2 + dht::NodeId::kSize + protocol::kPublicKeySize + protocol::kSigSize;
 
 // The RPC type name for a log line ("find_nodes"/"store"/"get").
 const char* rpc_type_name(uint8_t type)
@@ -172,12 +176,82 @@ bool log_version_rejection(std::span<const uint8_t> resp)
     return true;
 }
 
+// --- PoP (proof-of-possession of the node_id), v3 ---
+//
+// The server challenges every connection with a fresh random nonce (its first
+// frame); the client proves it holds the private key behind its node_id by
+// signing nonce || pub. A new nonce per connection makes cross-connection
+// replay impossible, and no shared secret is involved. A failed PoP gets a
+// silent close (no oracle): the peer cannot tell a bad signature from a
+// malformed request.
+
+// Client: read the server's nonce challenge (the first frame). Throws NetError
+// if it is missing or not exactly kNonceSize bytes (a non-PoP peer / a garbled
+// answer) — the caller's catch turns that into an empty answer / false.
+std::vector<uint8_t> recv_pop_nonce(const TcpConnection& conn)
+{
+    const std::vector<uint8_t> nonce = conn.recv_frame();
+    if (nonce.size() != protocol::kNonceSize)
+        throw NetError("dht: peer did not send a PoP nonce");
+    return nonce;
+}
+
+// Client: build the authenticated request [ver][rpc][sender_node_id][pub][sig]
+// [payload]. The signature covers nonce || pub; the sender's node_id is derived
+// from pub, so the server can bind the two and verify the signature.
+std::vector<uint8_t> build_pop_request(const crypto::KeyPair&      identity,
+                                       const std::vector<uint8_t>& nonce,
+                                       uint8_t                     rpc,
+                                       std::span<const uint8_t>    payload)
+{
+    const std::vector<uint8_t> pub = identity.pub_raw();
+    std::vector<uint8_t>       msg;
+    msg.reserve(nonce.size() + pub.size());
+    msg.insert(msg.end(), nonce.begin(), nonce.end());
+    msg.insert(msg.end(), pub.begin(), pub.end());
+    const std::vector<uint8_t> sig = identity.sign(msg);
+
+    std::vector<uint8_t> req;
+    req.reserve(kRequestHeaderSize + payload.size());
+    req.push_back(protocol::kProtocolVersion);
+    req.push_back(rpc);
+    push_node_id(req, dht::node_id_from_public_key(pub)); // the sender's id
+    req.insert(req.end(), pub.begin(), pub.end());
+    req.insert(req.end(), sig.begin(), sig.end());
+    req.insert(req.end(), payload.begin(), payload.end());
+    return req;
+}
+
+// Server: verify the PoP header of a request — [sender_node_id][pub][sig] after
+// the version+rpc bytes. The peer possesses the node_id when node_id(pub) ==
+// sender_node_id and sig verifies over nonce || pub under pub. Returns false on
+// any mismatch (sender_id is left as-is); the caller then closes silently.
+bool verify_pop_request(const std::vector<uint8_t>& req, const std::vector<uint8_t>& nonce, dht::NodeId& sender_id)
+{
+    std::size_t off = 2;
+    if (!read_node_id(req, off, sender_id))
+        return false;
+    if (off + protocol::kPublicKeySize + protocol::kSigSize > req.size())
+        return false;
+    const std::span<const uint8_t> pub(req.data() + off, protocol::kPublicKeySize);
+    off += protocol::kPublicKeySize;
+    const std::span<const uint8_t> sig(req.data() + off, protocol::kSigSize);
+    if (dht::node_id_from_public_key(pub) != sender_id)
+        return false;
+    const crypto::KeyPair pub_only = crypto::KeyPair::public_from_raw(pub);
+    std::vector<uint8_t>  msg;
+    msg.reserve(nonce.size() + pub.size());
+    msg.insert(msg.end(), nonce.begin(), nonce.end());
+    msg.insert(msg.end(), pub.begin(), pub.end());
+    return pub_only.verify(msg, sig);
+}
+
 } // namespace
 
 // --- TcpTransport (client) ---
 
-TcpTransport::TcpTransport(dht::NodeId local, int timeout_ms) :
-    local_id_(local), timeout_ms_(timeout_ms)
+TcpTransport::TcpTransport(crypto::KeyPair identity, int timeout_ms) :
+    identity_(std::move(identity)), timeout_ms_(timeout_ms)
 {
 }
 
@@ -189,12 +263,12 @@ std::vector<dht::NodeContact> TcpTransport::find_nodes(const dht::NodeContact& p
     {
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
-        std::vector<uint8_t> req;
-        req.push_back(protocol::kProtocolVersion);
-        req.push_back(static_cast<uint8_t>(DhtRpcType::FindNodeReq));
-        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
-        push_node_id(req, target);
-        push_u16_le(req, static_cast<uint16_t>(k)); // k is a bucket size (<= 256 in practice)
+        const std::vector<uint8_t> nonce = recv_pop_nonce(conn); // the server's PoP challenge
+        std::vector<uint8_t>       payload;
+        push_node_id(payload, target);
+        push_u16_le(payload, static_cast<uint16_t>(k)); // k is a bucket size (<= 256 in practice)
+        const std::vector<uint8_t> req = build_pop_request(
+                identity_, nonce, static_cast<uint8_t>(DhtRpcType::FindNodeReq), payload);
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
         if (resp.size() < 2 || !protocol::is_wire_version_supported(resp[0]))
@@ -230,12 +304,10 @@ bool TcpTransport::store(const dht::NodeContact& peer, const dht::Record& record
     {
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
-        std::vector<uint8_t> req;
-        req.push_back(protocol::kProtocolVersion);
-        req.push_back(static_cast<uint8_t>(DhtRpcType::StoreReq));
-        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
-        const std::vector<uint8_t> rw = record.to_wire();
-        req.insert(req.end(), rw.begin(), rw.end());
+        const std::vector<uint8_t> nonce = recv_pop_nonce(conn); // the server's PoP challenge
+        const std::vector<uint8_t> rw    = record.to_wire();
+        const std::vector<uint8_t> req =
+                build_pop_request(identity_, nonce, static_cast<uint8_t>(DhtRpcType::StoreReq), rw);
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
         if (resp.size() < 3 || !protocol::is_wire_version_supported(resp[0]))
@@ -258,11 +330,11 @@ bool TcpTransport::get_record(const dht::NodeContact& peer, const dht::NodeId& k
     {
         const TcpConnection conn = TcpConnection::connect_to(peer.endpoint.host, peer.endpoint.port);
         conn.set_timeouts(timeout_ms_, timeout_ms_);
-        std::vector<uint8_t> req;
-        req.push_back(protocol::kProtocolVersion);
-        req.push_back(static_cast<uint8_t>(DhtRpcType::GetReq));
-        push_node_id(req, local_id_); // the sender's id (the server learns the peer)
-        push_node_id(req, key);
+        const std::vector<uint8_t> nonce = recv_pop_nonce(conn); // the server's PoP challenge
+        std::vector<uint8_t>       payload;
+        push_node_id(payload, key);
+        const std::vector<uint8_t> req =
+                build_pop_request(identity_, nonce, static_cast<uint8_t>(DhtRpcType::GetReq), payload);
         conn.send_frame(req);
         const std::vector<uint8_t> resp = conn.recv_frame();
         if (resp.size() < 3 || !protocol::is_wire_version_supported(resp[0]))
@@ -400,6 +472,12 @@ void DhtTcpServer::handle_connection(TcpConnection conn, std::size_t conn_id)
 void DhtTcpServer::serve_one_request(TcpConnection& conn)
 {
     conn.set_timeouts(kServerIoTimeoutMs, kServerIoTimeoutMs);
+    // PoP challenge: a fresh random nonce as the connection's first frame. The
+    // peer proves it holds the private key behind its node_id by signing
+    // nonce || pub (verified below); a new nonce per connection makes
+    // cross-connection replay impossible.
+    const std::vector<uint8_t> nonce = crypto::random_bytes(protocol::kNonceSize);
+    conn.send_frame(nonce);
     // Wait for the request with bounded polls so a stopped server ends this
     // thread promptly instead of waiting out the receive timeout.
     bool readable = false;
@@ -424,9 +502,6 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     if (!readable)
         return; // stopped or the connection is gone; drop it without a response
     const std::vector<uint8_t> req = conn.recv_frame();
-    // The request carries the sender's node_id right after the version and
-    // rpc type bytes; learn this peer (its observed connection address) so the
-    // routing table picks up live nodes from incoming traffic.
     if (req.size() < kRequestHeaderSize)
         return; // malformed: no response, the peer sees a close (never answer garbage)
     if (!protocol::is_wire_version_supported(req[0]))
@@ -436,24 +511,25 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
         send_version_rejection(conn, req[0]);
         return;
     }
+    // Verify the PoP outside the node lock: it is pure computation over the
+    // request and the nonce. A failed PoP closes the connection silently — no
+    // oracle (the peer cannot tell a bad signature from a malformed request).
+    dht::NodeId sender_id;
+    if (!verify_pop_request(req, nonce, sender_id))
+        return;
     std::vector<uint8_t> resp;
     std::string          peer_host;
     uint16_t             peer_port = 0;
     static_cast<void>(conn.peer_address(peer_host, peer_port));
-    dht::NodeId sender_id;
-    bool        have_sender = false;
     {
         // Serialize the learn+dispatch of this request against the other
         // connections. The frame read above and the response write below stay
         // OUTSIDE the lock, so a slow peer cannot hold up the others (audit M3).
         // DhtNode is itself thread-safe; node_mutex_ keeps one request atomic.
         const std::lock_guard<std::mutex> lock(node_mutex_);
-        std::size_t                       off = 2;
-        if (read_node_id(req, off, sender_id))
-        {
-            have_sender = true;
-            node_.add_neighbor(sender_id, dht::Endpoint{ peer_host, peer_port });
-        }
+        // The peer passed PoP: learn it (its observed connection address) so the
+        // routing table picks up live nodes that proved they own their node_id.
+        node_.add_neighbor(sender_id, dht::Endpoint{ peer_host, peer_port });
         if (!dispatch_request(req, resp))
             return; // malformed / unknown: no response, the peer sees a close
     }
@@ -463,7 +539,7 @@ void DhtTcpServer::serve_one_request(TcpConnection& conn)
     {
         log::debug(std::format("dht: {} rpc from {}{}",
                                rpc_type_name(req[1]),
-                               have_sender ? sender_id.to_hex().substr(0, 16) : std::string("?"),
+                               sender_id.to_hex().substr(0, 16),
                                peer_host.empty() ? std::string()
                                                  : " at " + peer_host + ":" + std::to_string(peer_port)));
     }

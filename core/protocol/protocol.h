@@ -60,7 +60,7 @@ public:
 };
 
 /** \if RUSSIAN \brief Версия протокола. \else \brief Protocol version. \endif */
-inline constexpr uint8_t kProtocolVersion = 2;
+inline constexpr uint8_t kProtocolVersion = 3;
 
 /**
  * \if RUSSIAN
@@ -68,18 +68,24 @@ inline constexpr uint8_t kProtocolVersion = 2;
  *
  * Версии ниже — «помечены неподдерживаемыми» (retired): ломющее изменение
  * формата поднимает и kProtocolVersion, и эту границу. Текущая пара
- * (2, 2): принимается только v2. v1 отозвана — в записи DHT появился pub
- * владельца (формат key||pub||value||sig), старый формат не разбирается.
+ * (3, 3): принимается только v3. v2 отозвана — DHT-RPC теперь требует
+ * подтверждения владения node_id (PoP: сервер присылает одноразовый nonce,
+ * клиент подписывает nonce||pub), формат заголовка запроса изменился и
+ * старый не разбирается. v1 отозвана — в записи DHT появился pub владельца
+ * (формат key||pub||value||sig), старый формат не разбирается.
  * \else
  * \brief The minimum supported protocol version.
  *
  * Versions below it are "marked unsupported" (retired): a breaking format
  * change raises both kProtocolVersion and this bound. The current pair
- * (2, 2): only v2 is accepted. v1 is retired — the DHT record gained the
- * owner's pub (key||pub||value||sig format); the old format is not parsed.
+ * (3, 3): only v3 is accepted. v2 is retired — DHT-RPC now requires proof-of-
+ * possession of the node_id (PoP: the server sends a one-time nonce, the
+ * client signs nonce||pub); the request header format changed and the old one
+ * is not parsed. v1 is retired — the DHT record gained the owner's pub
+ * (key||pub||value||sig format); the old format is not parsed.
  * \endif
  */
-inline constexpr uint8_t kMinSupportedProtocolVersion = 2;
+inline constexpr uint8_t kMinSupportedProtocolVersion = 3;
 
 /**
  * \if RUSSIAN

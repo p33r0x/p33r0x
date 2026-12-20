@@ -39,6 +39,7 @@
 #ifndef P33R0X_CORE_NET_DHT_TRANSPORT_H
 #define P33R0X_CORE_NET_DHT_TRANSPORT_H
 
+#include "crypto/gost.h"
 #include "dht/dht_node.h"
 #include "dht/endpoint.h"
 #include "dht/node_id.h"
@@ -136,13 +137,19 @@ enum class DhtRpcType : uint8_t
  * \brief Клиент DHT-транспорта поверх TCP (реализация dht::Transport).
  *
  * На каждый RPC — новое соединение к адресу пира (v1: просто и stateless;
- * пул соединений — оптимизация на будущее). Все методы терпимы к недоступности
- * пира: при ошибке сети возвращают пустой ответ / false.
+ * пул соединений — оптимизация на будущее). Каждый запрос сопровождается
+ * доказательством владения node_id (PoP): сервер присылает одноразовый
+ * nonce, клиент подписывает nonce||pub закрытым ключом; невалидная подпись —
+ * тихое закрытие соединения. Все методы терпимы к недоступности пира: при
+ * ошибке сети возвращают пустой ответ / false.
  * \else
  * \brief A DHT transport client over TCP (a dht::Transport implementation).
  *
  * One new connection per RPC to the peer's address (v1: simple and stateless;
- * a connection pool is a future optimization). All methods tolerate an
+ * a connection pool is a future optimization). Every request carries a
+ * proof-of-possession of the node_id (PoP): the server sends a one-time
+ * nonce, the client signs nonce||pub with the private key; an invalid
+ * signature gets a silent connection close. All methods tolerate an
  * unreachable peer: on a network error they return an empty answer / false.
  * \endif
  */
@@ -160,14 +167,23 @@ public:
 
     /**
      * \if RUSSIAN
-     * \brief Построить клиент: локальный node_id (вставляется в каждый запрос,
-     *        чтобы сервер мог узнать пира) и таймаут RPC, мс.
+     * \brief Построить клиент: идентичность узла (владеет ею; node_id выводится
+     *        из открытого ключа и вставляется в каждый запрос) и таймаут RPC, мс.
+     *
+     * Пара ключей перемещается в клиент. Каждый запрос сопровождается
+     * доказательством владения node_id (PoP): сервер присылает одноразовый
+     * nonce, клиент подписывает nonce||pub закрытым ключом.
      * \else
-     * \brief Build a client: the local node_id (inserted into every request so
-     *        the server can learn the peer) and the RPC timeout, ms.
+     * \brief Build a client: the node's identity (owned by the client; the
+     *        node_id is derived from the public key and inserted into every
+     *        request) and the RPC timeout, ms.
+     *
+     * The key pair is moved into the client. Every request carries a
+     * proof-of-possession of the node_id (PoP): the server sends a one-time
+     * nonce, the client signs nonce||pub with the private key.
      * \endif
      */
-    explicit TcpTransport(dht::NodeId local = {}, int timeout_ms = kDefaultTimeoutMs);
+    explicit TcpTransport(crypto::KeyPair identity, int timeout_ms = kDefaultTimeoutMs);
 
     /**
      * \if RUSSIAN
@@ -202,17 +218,30 @@ public:
      */
     bool get_record(const dht::NodeContact& peer, const dht::NodeId& key, dht::Record& out) override;
 
+    /**
+     * \if RUSSIAN
+     * \brief Идентичность узла (закрытый+открытый ключ), которой подписаны
+     *        запросы. Доступна для обслуживания (например, подпись addr-записи).
+     * \else
+     * \brief The node's identity (private+public key) that signs the requests.
+     *        Exposed for maintenance (e.g. signing the addr record).
+     * \endif
+     */
+    const crypto::KeyPair& identity() const { return identity_; }
+
 private:
     /**
      * \if RUSSIAN
-     * \brief Локальный node_id — вставляется в каждый запрос (сервер учит
-     *        пира по нему и его observed-адресу соединения).
+     * \brief Идентичность узла — владеется клиентом; node_id выводится из её
+     *        открытого ключа (node_id_from_public_key), подпись запроса — её
+     *        закрытым ключом.
      * \else
-     * \brief The local node_id — inserted into every request (the server learns
-     *        the peer by it and the connection's observed address).
+     * \brief The node's identity — owned by the client; the node_id is derived
+     *        from its public key (node_id_from_public_key), the request
+     *        signature uses its private key.
      * \endif
      */
-    dht::NodeId local_id_;
+    crypto::KeyPair identity_;
     /**
      * \if RUSSIAN
      * \brief Таймаут RPC, мс (0 — без таймаута).
@@ -230,8 +259,10 @@ private:
  * Запускается в собственном потоке (run() — блокирующий цикл приёма). На
  * каждое соединение заводится отдельный поток (не более kMaxConnections
  * одновременно; сверх капа соединение принимается и сразу закрывается):
- * принять -> прочитать один RPC -> диспетчеризовать в DhtNode -> записать
- * ответ. Диспетчеризация rpc_* сериализуется node_mutex_ (DhtNode не
+ * принять -> прислать одноразовый nonce (PoP) -> прочитать один RPC ->
+ * проверить владение node_id -> диспетчеризовать в DhtNode -> записать
+ * ответ. Невалидный PoP закрывает соединение тихо (без ответа).
+ * Диспетчеризация rpc_* сериализуется node_mutex_ (DhtNode не
  * потокобезопасен), а чтение кадра и запись ответа — вне блокировки, поэтому
  * молчащий пир не задерживает остальные соединения (аудит M3). Останавливается
  * через stop() (атомарный флаг + пробное соединение, разблокирующее accept);
@@ -246,8 +277,10 @@ private:
  *
  * Runs in its own thread (run() is a blocking accept loop). Each connection
  * gets its own thread (at most kMaxConnections at once; beyond the cap a
- * connection is accepted and immediately closed): accept -> read one RPC ->
- * dispatch to the DhtNode -> write the response. The rpc_* dispatch is
+ * connection is accepted and immediately closed): accept -> send a one-time
+ * nonce (PoP) -> read one RPC -> verify node_id possession -> dispatch to the
+ * DhtNode -> write the response. A failed PoP closes the connection silently
+ * (no answer). The rpc_* dispatch is
  * serialized by node_mutex_ (the DhtNode is not thread-safe), while the frame
  * read and the response write stay outside the lock, so a silent peer cannot
  * hold up the other connections (audit M3). Stopped via stop() (an atomic
@@ -337,15 +370,17 @@ private:
 
     /**
      * \if RUSSIAN
-     * \brief Обработать один запрос соединения: дождаться кадр (гейт poll()),
+     * \brief Обработать одно соединение: прислать одноразовый nonce (PoP),
+     *        дождаться кадр запроса (гейт poll()), проверить владение node_id,
      *        диспетчеризовать под node_mutex_, записать ответ. Бросает NetError
-     *        на ошибке связи; при повреждённом/неизвестном запросе просто
-     *        возвращает управление (ответа нет).
+     *        на ошибке связи; при повреждённом/неизвестном запросе или провале
+     *        PoP просто возвращает управление (ответа нет).
      * \else
-     * \brief Serve one request of the connection: wait for the frame (poll-
-     *        gated), dispatch under node_mutex_, write the response. Throws
-     *        NetError on a connection error; on a malformed/unknown request it
-     *        simply returns (no response).
+     * \brief Serve one connection: send a one-time nonce (PoP), wait for the
+     *        request frame (poll-gated), verify node_id possession, dispatch
+     *        under node_mutex_, write the response. Throws NetError on a
+     *        connection error; on a malformed/unknown request or a failed PoP
+     *        it simply returns (no response).
      * \endif
      */
     void serve_one_request(TcpConnection& conn);

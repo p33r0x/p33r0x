@@ -72,33 +72,34 @@ hole). For onion this is critical: A must be sure of the hops' identities,
 otherwise it builds a chain through the attacker's relays.
 
 **Decision (branch 1-A, hard gating):** proof-of-possession — a node proves
-it holds the private key of its node_id (= Streebog-256(pub)).
+it holds the private key of its node_id (= Streebog-256 of the domain tag ||
+pub, see node_id_from_public_key).
 
-**Mechanism (DHT-RPC, a new RPC type, version 3):**
-1. The peer requests a nonce: `[ver=3][rpc=AuthNonce=9][sender_node_id 32]`
-   → the server answers `[ver=3][resp=AuthNonceResp=10][nonce 24]`.
-   `nonce = ts_ms(u64 LE) || HMAC(pop_secret, ts_ms || node_id)[0:16]` —
-   stateless, the server recomputes the HMAC with the current secret + checks
-   ts freshness (a ~60 s window).
-2. PoP'd requests carry in the header `{pub 128, sig 128}`, where
-   `sig = sign(identity_priv, nonce || request_context)`. The server checks:
-   `node_id == Streebog-256(pub)`, the signature is valid under `pub`, the
-   nonce is fresh (HMAC recomputation + window).
+**Mechanism (DHT-RPC, version 3; a one-time nonce per connection):**
+1. On accepting a connection the server generates a random nonce (16 B, DRBG)
+   and sends it as the first frame. There is no separate RPC type for the
+   nonce.
+2. The client signs `sig = sign(identity_priv, nonce(16) || pub(128))` and
+   sends the request `[ver=3][rpc][sender_node_id 32][pub 128][sig 128][payload]`.
+   The server checks: `node_id == node_id_from_public_key(pub)`, the
+   signature is valid under `pub` over `nonce || pub`.
 3. **Hard gating:** an entry in the routing table is accepted/updated **only
-   after a successful PoP**. A peer without a valid PoP is rejected.
+   after a successful PoP**. A failed PoP closes the connection silently (no
+   answer, no oracle: a bad signature is indistinguishable from a malformed
+   request).
 
-**The relayd PoP secret is ephemeral** (decision Q4): generated in `main`
-before the servers start (OpenSSL DRBG, 32 B), lives only in memory, wiped on
-stop (the `SessionKeys` pattern, audit L7). **Not persisted.** After a
-restart, previously issued nonces are invalid → peers automatically re-request
-(self-healing, negligible cost). There is no secret on disk — nothing to steal.
+**There is no secret** (a simplification over the original HMAC variant): the
+nonce is random and fresh per connection, so a captured request (signed over
+someone else's nonce) cannot be replayed on a new connection — the server
+verifies the signature over its own nonce. This is simpler and needs neither
+a stateless HMAC, nor an ephemeral secret, nor a freshness window.
 
 **Version: DHT-RPC → v3, `kMinSupportedProtocolVersion` → 3.** PoP gating
 rejects v2 peers (without PoP) — a hard break (decision: "hard, the network
-does not exist yet", consistent with the v1→v2 precedent). The additive part
-(a new RPC type + field) + the breaking part (gating) → bump + raise the
-minimum (VERSIONING §2.1). The wire format of the PoP RPC fields is mirrored
-in PROTOCOL §6 at implementation.
+does not exist yet", consistent with the v1→v2 precedent). The breaking part
+(the new request header + gating) → bump + raise the minimum (VERSIONING
+§2.1). The wire format of the PoP fields is mirrored in PROTOCOL §6 at
+implementation.
 
 **Link to onion:** a hop's pub comes from its signed addr record (DHT), its
 node_id possession is PoP-verified → A builds a chain of authenticated hops.
@@ -390,8 +391,10 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
   ratchet (opt.), audit.
 
 **Code order (incremental, each step verifiable):**
-1. **PoP (v3)** — challenge-response + hard gating + the ephemeral secret;
-   "PoP required / not required" tests, bump v3. (Branch 1, Q4.)
+1. **PoP (v3)** — implemented: a one-time nonce per connection + a
+   nonce||pub signature + hard gating (silent close on failure);
+   "PoP required / not required" tests (bad signature / foreign node_id /
+   replay), bump v3.
 2. **The onion crypto core** — layers + HKDF/hop + AEAD + **shuffle** (test
    vectors for invertibility/distribution/fixed size). The "a hop peels only
    its own layer" test.
