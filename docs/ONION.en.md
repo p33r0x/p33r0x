@@ -425,8 +425,13 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    policy (rate limit + single-threaded); the "a relay does not see the
    plaintext" test and end-to-end forwarding through 2 relays. TCP fallback —
    step 8 (§13).
-6. **Intro points** + the end-to-end "1-1 chat only through relays" test (the
-   second acceptance criterion).
+6. **Intro points** — ✅ implemented (step 6): the recipient's onion descriptor
+   (`core/onion/onion_descriptor` — a signed DHT record, the addr-record
+   pattern; make/lookup with signature + pub + expiry checks) + the end-to-end
+   "1-1 chat only through relays" test (acceptance criterion #1, §1): the
+   recipient receives the message FROM the last relay, not from A. The session
+   envelope (e2e payload) and the production intro endpoint — step 8; here the
+   payload is a placeholder.
 7. **Guards** (file + TTL) + chain TTL/re-creation.
 8. **Hybrid + ctl** (direct if possible, else onion; the always-onion option;
    the indicator) + session reliability over UDP.

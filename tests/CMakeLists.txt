@@ -143,6 +143,24 @@ target_include_directories(test_onion_relay PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_relay)
 
+# Onion descriptor: the recipient's reachability record (ONION.md §10) - wire
+# format, signed publication and lookup with signature + expiry checks.
+add_executable(test_onion_descriptor onion/test_onion_descriptor.cpp)
+target_link_libraries(test_onion_descriptor PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_descriptor PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_descriptor)
+
+# End-to-end acceptance test 1 (ONION.md §1): a 1-1 chat through the relays only
+# - descriptor lookup, onion chain, the recipient receives from the last relay.
+add_executable(test_onion_e2e onion/test_onion_e2e.cpp)
+target_link_libraries(test_onion_e2e PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_e2e PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_e2e)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest
