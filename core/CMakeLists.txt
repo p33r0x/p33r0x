@@ -44,6 +44,7 @@ add_library(p33r0x_core SHARED
     dht/dht_node.cpp
     onion/onion_crypto.cpp
     onion/onion_packet.cpp
+    onion/onion_chain.cpp
 )
 
 # Include interface: the build tree uses the source dir; the installed

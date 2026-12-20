@@ -414,8 +414,12 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    wire layout (a header with block_len+hop), peel (relay) and wrap_layer
    (builder), the re-pad to 1232 B, the fixed salt. Fragmentation/reassembly —
    the session layer (step 8). 7 hops do not fit — effectively 2–5 (§6).
-4. **Chain construction** (client: hop selection, /24, eph keys, cumulative
-   wrapping) + an in-memory test (a hop sees only the next-hop).
+4. **Chain construction** — ✅ implemented (`core/onion/onion_chain`): the
+   cumulative wrap of a fixed packet from hops (build_onion_packet, a fresh
+   eph per layer), the /24 hop selection from a candidate list
+   (select_onion_hops); the in-memory "a hop sees only the next-hop" test is
+   in place. Sampling the relays from the DHT — the §10/step-6 step (onion
+   descriptors {onion_addr, advertised_ip} are not published yet).
 5. **Onion-hop in relayd** (decrypt-one-layer, forward, policy) + the "a
    relay does not see the plaintext" test (an acceptance criterion).
 6. **Intro points** + the end-to-end "1-1 chat only through relays" test (the

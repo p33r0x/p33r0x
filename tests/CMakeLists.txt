@@ -125,6 +125,15 @@ target_include_directories(test_onion_packet PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_packet)
 
+# Onion chain construction: the cumulative wrap of a fixed packet from hops and
+# the /24-diverse hop selection (each hop sees only the next hop).
+add_executable(test_onion_chain onion/test_onion_chain.cpp)
+target_link_libraries(test_onion_chain PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_chain PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_chain)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest
