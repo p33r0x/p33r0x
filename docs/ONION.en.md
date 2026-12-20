@@ -420,8 +420,11 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    (select_onion_hops); the in-memory "a hop sees only the next-hop" test is
    in place. Sampling the relays from the DHT — the §10/step-6 step (onion
    descriptors {onion_addr, advertised_ip} are not published yet).
-5. **Onion-hop in relayd** (decrypt-one-layer, forward, policy) + the "a
-   relay does not see the plaintext" test (an acceptance criterion).
+5. **Onion-hop in relayd** — ✅ implemented (`core/onion/onion_relay` + relayd
+   wiring, onion port 4205/udp): decrypt-one-layer + forward, stateless;
+   policy (rate limit + single-threaded); the "a relay does not see the
+   plaintext" test and end-to-end forwarding through 2 relays. TCP fallback —
+   step 8 (§13).
 6. **Intro points** + the end-to-end "1-1 chat only through relays" test (the
    second acceptance criterion).
 7. **Guards** (file + TTL) + chain TTL/re-creation.

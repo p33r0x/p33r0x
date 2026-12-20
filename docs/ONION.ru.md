@@ -393,8 +393,10 @@ UDP (stateless).
    eph на слой), /24-выбор hop'ов из списка кандидатов (select_onion_hops);
    тест в памяти «hop видит только next-hop» — есть. Сэмплинг реле из DHT —
    шаг §10/6 (onion-дескрипторы {onion_addr, advertised_ip} ещё не публикуются).
-5. **Onion-hop в relayd** (decrypt-one-layer, forward, policy) + тест
-   «реле не видит открытый текст» (критерий приёмки).
+5. **Onion-hop в relayd** — ✅ реализовано (`core/onion/onion_relay` + wiring
+   в relayd, onion-порт 4205/udp): decrypt-one-layer + forward, stateless;
+   policy (rate limit + однопоточность); тесты «реле не видит открытый текст»
+   и end-to-end форвард через 2 реле. TCP-fallback — шаг 8 (§13).
 6. **Intro-точки** + end-to-end тест «чат 1-1 только через релеи»
    (второй критерий приёмки).
 7. **Guard'ы** (файл + TTL) + TTL/пересоздание цепочки.

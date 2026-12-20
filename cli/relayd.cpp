@@ -58,6 +58,7 @@
 #include "net/peer_addr.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
+#include "onion/onion_relay.h"
 #include "p33r0x_git_hash.h"
 
 #include <spdlog/sinks/rotating_file_sink.h>
@@ -88,6 +89,7 @@ namespace crypto   = p33r0x::crypto;
 namespace dht      = p33r0x::dht;
 namespace identity = p33r0x::identity;
 namespace net      = p33r0x::net;
+namespace onion    = p33r0x::onion;
 namespace i18n     = p33r0x::i18n;
 namespace logging  = p33r0x::log;
 
@@ -115,9 +117,13 @@ constexpr std::size_t kDefaultMaxConnections = 64;
 // Default per-connection I/O timeout, ms.
 constexpr uint32_t kDefaultIoTimeoutMs = 5000;
 
-// Default ports of the optional seed-node roles: DHT RPC (TCP) and addr-echo (UDP).
+// Default ports of the optional seed-node roles: DHT RPC (TCP), addr-echo
+// (UDP) and onion-hop (UDP).
 constexpr uint16_t kDefaultDhtPort      = 4203;
 constexpr uint16_t kDefaultAddrEchoPort = 4204;
+constexpr uint16_t kDefaultOnionPort    = 4205;
+// Default onion-hop packet rate limit per second (0 — no limit).
+constexpr uint16_t kDefaultOnionRateLimit = 1000;
 // Default interval of the DHT routing-table maintenance (background refresh), ms.
 constexpr uint32_t kDefaultDhtRefreshMs = 60000;
 
@@ -241,6 +247,33 @@ struct AddrEchoConfig
 
 /**
  * \if RUSSIAN
+ * \brief Настройки роли onion-hop (ONION.md §9).
+ * \else
+ * \brief The onion-hop role settings (ONION.md §9).
+ * \endif
+ */
+struct OnionConfig
+{
+    /**
+     * \if RUSSIAN \brief Включать ли роль onion-hop. \else \brief Whether to enable the onion-hop role. \endif
+     */
+    bool enabled = false;
+    /**
+     * \if RUSSIAN \brief Адрес прослушивания onion-порта (пусто — все интерфейсы). \else \brief The onion-port listen address (empty — all interfaces). \endif
+     */
+    std::string host = kDefaultRelayHost;
+    /**
+     * \if RUSSIAN \brief Порт onion-hop (UDP; 0 — эфемерный). \else \brief The onion-hop port (UDP; 0 — ephemeral). \endif
+     */
+    uint16_t port = kDefaultOnionPort;
+    /**
+     * \if RUSSIAN \brief Лимит пакетов в секунду (0 — без лимита). \else \brief The packet rate limit per second (0 — no limit). \endif
+     */
+    uint16_t rate_limit_per_sec = kDefaultOnionRateLimit;
+};
+
+/**
+ * \if RUSSIAN
  * \brief Настройки журналирования демона: уровень, стоки вывода, файл.
  * \else
  * \brief The daemon's logging settings: level, output sinks, file.
@@ -307,6 +340,10 @@ struct RelaydConfig
      * \if RUSSIAN \brief Роль addr-echo. \else \brief The addr-echo role. \endif
      */
     AddrEchoConfig addr_echo;
+    /**
+     * \if RUSSIAN \brief Роль onion-hop. \else \brief The onion-hop role. \endif
+     */
+    OnionConfig onion;
     /**
      * \if RUSSIAN \brief Журналирование. \else \brief Logging. \endif
      */
@@ -582,6 +619,28 @@ RelaydConfig load_config(const std::string& path, bool explicit_path)
         const uint64_t port = require_range(
                 yaml_as<uint64_t>(echo["port"], "addr_echo.port", path), 0, 65535, "addr_echo.port", path);
         cfg.addr_echo.port = static_cast<uint16_t>(port);
+    }
+
+    const YAML::Node onion_node = root["onion"];
+    if (onion_node["enabled"])
+        cfg.onion.enabled = yaml_as<bool>(onion_node["enabled"], "onion.enabled", path);
+    if (onion_node["host"])
+        cfg.onion.host = yaml_as<std::string>(onion_node["host"], "onion.host", path);
+    if (onion_node["port"])
+    {
+        const uint64_t port = require_range(
+                yaml_as<uint64_t>(onion_node["port"], "onion.port", path), 0, 65535, "onion.port", path);
+        cfg.onion.port = static_cast<uint16_t>(port);
+    }
+    if (onion_node["rate_limit_per_sec"])
+    {
+        const uint64_t rl = require_range(
+                yaml_as<uint64_t>(onion_node["rate_limit_per_sec"], "onion.rate_limit_per_sec", path),
+                0,
+                65535,
+                "onion.rate_limit_per_sec",
+                path);
+        cfg.onion.rate_limit_per_sec = static_cast<uint16_t>(rl);
     }
 
     parse_logging(root["logging"], cfg.logging, path);
@@ -1035,6 +1094,26 @@ int main(int argc, char** argv)
                                       addr_echo->port()));
         }
 
+        // Onion-hop role (optional; UDP, ONION §9): peels its own layer and
+        // forwards the inner to the next hop. The relay's identity is loaded
+        // here (the same file the DHT role uses); onion_identity is declared
+        // first so it outlives the server (the server borrows the key).
+        std::unique_ptr<crypto::KeyPair>       onion_identity;
+        std::unique_ptr<onion::OnionHopServer> onion_server;
+        if (cfg.onion.enabled)
+        {
+            onion_identity = std::make_unique<crypto::KeyPair>(load_identity(cfg.identity));
+            const dht::NodeId      onion_node_id = dht::node_id_from_public_key(*onion_identity);
+            onion::OnionHopOptions onion_opts;
+            onion_opts.rate_limit_per_sec = cfg.onion.rate_limit_per_sec;
+            onion_server                  = std::make_unique<onion::OnionHopServer>(
+                    cfg.onion.host, cfg.onion.port, *onion_identity, onion_node_id, onion_opts);
+            logging::info(std::format("p33r0x-relayd onion (udp) on {}:{} node_id {}",
+                                      display_host(cfg.onion.host),
+                                      onion_server->port(),
+                                      onion_node_id.to_hex()));
+        }
+
         // All fallible construction is done; start the DHT threads.
         if (dht_server)
         {
@@ -1051,7 +1130,8 @@ int main(int argc, char** argv)
 
         // Graceful shutdown: stop the DHT serving thread and the background
         // maintenance thread (both observe g_stop; an in-flight refresh finishes,
-        // bounded by the transport timeout), stop addr-echo, stop the relay.
+        // bounded by the transport timeout), stop addr-echo and onion-hop, stop
+        // the relay.
         if (dht_server)
             dht_server->stop();
         if (dht_thread.joinable())
@@ -1059,6 +1139,7 @@ int main(int argc, char** argv)
         if (dht_maint_thread.joinable())
             dht_maint_thread.join();
         addr_echo.reset();
+        onion_server.reset();
         server.stop();
         logging::info("stopped");
         return 0;

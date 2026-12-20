@@ -134,6 +134,15 @@ target_include_directories(test_onion_chain PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_chain)
 
+# Onion-hop relay server: real UDP servers on loopback peel and forward; the
+# end-to-end forwarding, "a relay does not see the payload" and silent drops.
+add_executable(test_onion_relay onion/test_onion_relay.cpp)
+target_link_libraries(test_onion_relay PRIVATE p33r0x_core GTest::gtest
+                        GTest::gtest_main)
+target_include_directories(test_onion_relay PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_relay)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest

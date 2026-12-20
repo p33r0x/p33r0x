@@ -49,6 +49,16 @@ addr_echo:
   host: "0.0.0.0"        # listen address
   port: 4204             # UDP port (0 = ephemeral)
 
+# onion-hop role (ONION.md §9, phase 3): receives onion packets on a UDP port,
+# peels its own layer and forwards the inner to the next hop (stateless). It
+# uses the node identity (`identity.path` above) for peeling. Onion packets are
+# built by clients routing through onion chains (phase 3, in progress).
+onion:
+  enabled: false           # set true to run the onion-hop role (needs identity.path)
+  host: "0.0.0.0"          # onion-port listen address
+  port: 4205               # UDP port (0 = ephemeral)
+  rate_limit_per_sec: 1000 # packet rate limit per second (0 = no limit)
+
 # Logging (spdlog sinks). The console sink writes to stdout — under systemd
 # that is the journal. The syslog sink sends through syslog() tagged
 # "p33r0x-relayd" (also the journal); "both" enables the two together. The
