@@ -381,10 +381,19 @@ substituted for TCP/UDP in `ctl connect`.
 
 **Reliability at the session level:** UDP is unreliable (loss/order/dups) →
 the onion transport **does not guarantee delivery**. Reliability (sequencing,
-ack/retransmission, deduplication) is **at the session level over onion** (the
-session envelope already has TTL/replay; sequencing/ack will be added if
-needed). A lost message fragment → the session retransmits/requests (the
-mechanism is fixed in the integration step).
+ack/retransmission, deduplication) is **at the session level over onion**
+(implemented, step 8d — `core/onion/onion_connection`): the ready-made
+`net::ReliableArq` machine (seq/ack/selective-repeat/dedup/reordering — pure
+logic without sockets) is reused, driven by `OnionConnection` from the onion
+transport. Layers: the message is the ARQ-packet payload, the ARQ packet is the
+onion-packet payload; onion delivers a fixed-size padded packet and the onion/
+ARQ formats carry no payload length, so the ARQ packet is prefixed with a
+2-byte length-prefix (u16 LE) — the receiver recovers the boundary from it.
+Sending: the ARQ packet is wrapped in onion layers (the chain) and sent to the
+first hop; receiving: the background thread gets the raw ARQ packets (via the
+peer's reply relay), feeds the ARQ, answers with acks and retransmits what was
+lost after the RTO. A lost message fragment → the ARQ retransmits
+(selective-repeat).
 
 **TCP fallback — a forced measure** (decision 2026-12-20): enabled **only if
 UDP does not work / is blocked** in the network; the main path is always UDP
@@ -481,9 +490,10 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    a placeholder); ✅ 8b — the reply relay, the return path (branch A,
    `core/onion/onion_reply`); ✅ 8c — the bidirectional session e2e (the e2e
    test: chat in both directions through their own chains; the handshake is
-   transport-agnostic); 8d — session reliability over UDP (§13); 8e — ctl:
-   hybrid (direct, else onion) + `--always-onion` + the indicator + guard
-   sampling from bootstrap/DNS-seed.
+   transport-agnostic); ✅ 8d — session reliability over UDP
+   (`core/onion/onion_connection` — the `net::ReliableArq` machine is reused);
+   8e — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator +
+   guard sampling from bootstrap/DNS-seed.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
    documentation.
 

@@ -182,6 +182,16 @@ target_include_directories(test_onion_reply PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_reply)
 
+# Onion connection (ONION.md §13, step 8d): the reliable message channel over
+# an onion chain — the reused ReliableArq driven from the onion transport;
+# reliable in-order bidirectional delivery over loopback.
+add_executable(test_onion_connection onion/test_onion_connection.cpp)
+target_link_libraries(test_onion_connection PRIVATE p33r0x_core GTest::gtest
+                           GTest::gtest_main)
+target_include_directories(test_onion_connection PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_connection)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest
