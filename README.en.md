@@ -136,6 +136,10 @@ p33r0x-ctl punch   [--identity FILE] [--password PW] [--plaintext]
                       [--relay HOST:PORT] [--addr-echo HOST:PORT]
                       [--attempts N] [--window MS] [--wait SEC]
                       [--catalog-dir DIR] PEER_FINGERPRINT
+p33r0x-ctl onion [--listen] NAME [--identity FILE] [--password PW]
+                      [--plaintext] [--dht HOST:PORT] [--dht-node NODE_ID]
+                      [--advertise HOST] [--expect-fp FP] [--yes]
+                      [--catalog-dir DIR]
 ```
 
 Identity: an encrypted container (password via `--password` or a terminal prompt)
@@ -180,6 +184,25 @@ p33r0x-ctl punch --identity a.pem --attempts 5 --relay seed.example.org:4202 \
 # terminal 2 — identity B
 p33r0x-ctl punch --identity b.pem --attempts 5 --relay seed.example.org:4202 \
     --addr-echo seed.example.org:4204 PEER_FINGERPRINT_A
+```
+
+Onion (phase 3, `docs/ONION.en.md`): chat with a peer by name through the onion
+chain via the seed relay — no direct connection; the peers do not see each
+other's IP addresses. Side B runs `p33r0x-ctl onion --listen NAME ...`
+(registers the name in the DHT and waits for a connection); side A runs
+`p33r0x-ctl onion NAME ...` (resolves the name to the peer's onion descriptor,
+runs the handshake and chats). `--dht HOST:PORT` and `--dht-node NODE_ID` (the
+seed relay's DHT address and node_id) are required; `--advertise HOST` is the
+host to advertise in the onion descriptor (default `127.0.0.1` — loopback
+demos only; use the public address in real use). On the seed node
+`p33r0x-relayd` must have the DHT and onion roles enabled (`onion.enabled`,
+`dht.advertise_host`). Demo (both terminals):
+
+```sh
+# terminal 1 — side B (the name "bob")
+p33r0x-ctl onion --listen bob --dht seed.example.org:4203 --dht-node NODE_ID --yes
+# terminal 2 — side A (writes; B prints "peer: ...")
+p33r0x-ctl onion bob --dht seed.example.org:4203 --dht-node NODE_ID --yes
 ```
 
 Russian UI: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (catalogs from the installation or

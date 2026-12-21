@@ -388,6 +388,10 @@ UDP (stateless).
   мета-информация (при прямом соединении p2p-пиры видят IP).
 - ctl: опции onion-режима (`--onion`, `--always-onion`, выбор chain
   length); индикатор режима в сессии.
+- **Реализовано (8e-2b):** режим `p33r0x-ctl onion [--listen] NAME` — чат по
+  имени через onion-цепочку с seed-реле (опции `--dht`, `--dht-node`,
+  `--advertise`); MVP-цепочка = один хоп через seed-реле. Гибрид,
+  `--always-onion` и индикатор — шаг 8e-3 (§16, п. 8).
 
 ## 15. Traffic-analysis v1 + честные ограничения (PLAN §5.7)
 
@@ -464,8 +468,13 @@ UDP (stateless).
    ✅ 8e-2a — onion-сессия с динамическим поиском ответного пути (симметричные
    p2p-узлы: пассивный `OnionConnection` + `PeerRouteResolver` — B находит
    маршрут к A из его handshake-init, ikpub -> node_id -> дескриптор A);
-   8e-2b — ctl: гибрид (прямо, иначе onion) + `--always-onion` + индикатор +
-   guard-сэмплинг из bootstrap/DNS-seed + поиск пира по имени.
+   ✅ 8e-2b — ctl onion: чат по имени (`p33r0x-ctl onion [--listen] NAME`):
+   B регистрирует имя и ждёт соединения, A разрешает имя -> onion-дескриптор
+   -> рукопожатие -> чат через onion-хоп seed-реле; ответный путь находится
+   через PeerRouteResolver (8e-2a); loopback-smoke на бинарях. MVP-цепочка —
+   один хоп через seed-реле; отложено на 8e-3: гибрид (прямо, иначе onion) +
+   `--always-onion` + индикатор (§14), guard-сэмплинг (`ensure_guards`),
+   ответный реле через NAT.
 9. **Traffic-analysis v1** (фикс-размеры/padding/jitter) + честная
    документация ограничений.
 

@@ -137,6 +137,10 @@ p33r0x-ctl punch   [--identity FILE] [--password PW] [--plaintext]
                       [--relay HOST:PORT] [--addr-echo HOST:PORT]
                       [--attempts N] [--window MS] [--wait SEC]
                       [--catalog-dir DIR] PEER_FINGERPRINT
+p33r0x-ctl onion [--listen] NAME [--identity FILE] [--password PW]
+                      [--plaintext] [--dht HOST:PORT] [--dht-node NODE_ID]
+                      [--advertise HOST] [--expect-fp FP] [--yes]
+                      [--catalog-dir DIR]
 ```
 
 Аккаунт: зашифрованный контейнер (пароль через `--password` или запрос в
@@ -181,6 +185,25 @@ p33r0x-ctl punch --identity a.pem --attempts 5 --relay seed.example.org:4202 \
 # терминал 2 — аккаунт B
 p33r0x-ctl punch --identity b.pem --attempts 5 --relay seed.example.org:4202 \
     --addr-echo seed.example.org:4204 PEER_FINGERPRINT_A
+```
+
+Onion (фаза 3, `docs/ONION.ru.md`): чат с собеседником по имени через
+onion-цепочку через seed-реле — без прямого соединения; собеседники не видят
+IP-адреса друг друга. Сторона B запускает `p33r0x-ctl onion --listen NAME ...`
+(регистрирует имя в DHT и ждёт соединения); сторона A — `p33r0x-ctl onion NAME
+...` (разрешает имя в onion-дескриптор собеседника, выполняет рукопожатие и
+общается). Обязательны `--dht HOST:PORT` и `--dht-node NODE_ID` (адрес DHT и
+node_id seed-реле); `--advertise HOST` — хост для анонса в onion-дескрипторе
+(по умолчанию `127.0.0.1` — только для демонстраций на loopback; в боевом
+использовании — публичный адрес). На seed-узле `p33r0x-relayd` должны быть
+включены роли DHT и onion (`onion.enabled`, `dht.advertise_host`).
+Демонстрация (оба терминала):
+
+```sh
+# терминал 1 — сторона B (имя "bob")
+p33r0x-ctl onion --listen bob --dht seed.example.org:4203 --dht-node NODE_ID --yes
+# терминал 2 — сторона A (пишет; B печатает "peer: ...")
+p33r0x-ctl onion bob --dht seed.example.org:4203 --dht-node NODE_ID --yes
 ```
 
 Русский интерфейс: `LANG=ru_RU.UTF-8 p33r0x-ctl ...` (каталоги из установки либо

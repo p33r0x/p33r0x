@@ -415,6 +415,11 @@ UDP does not work / is blocked** in the network; the main path is always UDP
   connection the p2p peers see the IPs).
 - ctl: onion-mode options (`--onion`, `--always-onion`, chain-length choice);
   a mode indicator in the session.
+- **Implemented (8e-2b):** the `p33r0x-ctl onion [--listen] NAME` mode — chat
+  by name through the onion chain via the seed relay (the `--dht`,
+  `--dht-node`, `--advertise` options); the MVP chain = a single hop via the
+  seed relay. The hybrid, `--always-onion` and the indicator — step 8e-3
+  (§16, item 8).
 
 ## 15. Traffic-analysis v1 + honest limits (PLAN §5.7)
 
@@ -497,8 +502,14 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    ✅ 8e-2a — the onion session with dynamic return-path discovery (symmetric
    p2p nodes: a passive `OnionConnection` + `PeerRouteResolver` — B discovers
    the route to A from A's handshake init, ikpub -> node_id -> A's descriptor);
-   8e-2b — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator
-   + guard sampling from bootstrap/DNS-seed + finding the peer by name.
+   ✅ 8e-2b — ctl onion: chat by name (`p33r0x-ctl onion [--listen] NAME`):
+   B registers the name and waits for a connection, A resolves the name ->
+   the onion descriptor -> handshake -> chat via the seed relay's onion hop;
+   the return path is discovered via the PeerRouteResolver (8e-2a); a
+   loopback smoke test on the binaries. The MVP chain is a single hop via the
+   seed relay; deferred to 8e-3: the hybrid (direct, else onion) +
+   `--always-onion` + the indicator (§14), the guard sampling
+   (`ensure_guards`), and the reply relay through NAT.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
    documentation.
 

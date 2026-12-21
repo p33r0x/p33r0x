@@ -40,15 +40,22 @@
 // docs/I18N.en.md); msgids are English, translations in po/<lang>.po.
 
 #include "crypto/gost.h"
+#include "dht/dht_node.h"
+#include "dht/endpoint.h"
 #include "dht/node_id.h"
 #include "i18n.h"
 #include "identity/contacts.h"
 #include "identity/keystore.h"
+#include "identity/name_service.h"
 #include "net/addr_echo.h"
+#include "net/dht_transport.h"
 #include "net/nat_probe.h"
 #include "net/rendezvous.h"
 #include "net/tcp.h"
 #include "net/udp_reliable.h"
+#include "onion/onion_chain.h"
+#include "onion/onion_connection.h"
+#include "onion/onion_descriptor.h"
 #include "p33r0x_git_hash.h"
 #include "protocol/handshake.h"
 #include "protocol/session.h"
@@ -85,6 +92,7 @@ namespace dht      = p33r0x::dht;
 namespace identity = p33r0x::identity;
 namespace i18n     = p33r0x::i18n;
 namespace net      = p33r0x::net;
+namespace onion    = p33r0x::onion;
 namespace protocol = p33r0x::protocol;
 
 #ifndef P33R0X_VERSION
@@ -133,14 +141,24 @@ std::string version_string()
     return std::string(P33R0X_VERSION) + " (" + P33R0X_GIT_HASH + ")";
 }
 
+// Wall-clock milliseconds (unix epoch) -- for descriptor/name timestamps.
+uint64_t now_ms()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+}
+
 /**
  * \if RUSSIAN
- * \brief Параметры командной строки.
+ * \brief Параметры командной строки (один экземпляр на запуск; порядок полей
+ * -- по смыслу, выравнивание не важно, поэтому padding ниже подавлен).
  * \else
- * \brief Command-line options.
+ * \brief Command-line options (one instance per run; field order is by
+ * meaning, layout does not matter, hence the padding suppression below).
  * \endif
  */
-struct Options
+struct Options // NOLINT(clang-analyzer-optin.performance.Padding)
 {
     /** \if RUSSIAN \brief Режим: listen или connect. \else \brief Mode: listen or connect. \endif */
     std::string mode;
@@ -180,6 +198,16 @@ struct Options
     uint32_t wait_sec = 10;
     /** \if RUSSIAN \brief Второй эндпоинт addr-echo для классификации NAT (--nat-probe; необязательно). \else \brief The second addr-echo endpoint for the NAT classification (--nat-probe; optional). \endif */
     std::string nat_probe;
+    /** \if RUSSIAN \brief Onion-режим: сторона B (принимает; --listen). \else \brief Onion mode: the B side (accepts; --listen). \endif */
+    bool onion_listen = false;
+    /** \if RUSSIAN \brief Имя пира (позиционный аргумент, onion). \else \brief The peer name (positional argument, onion). \endif */
+    std::string onion_name;
+    /** \if RUSSIAN \brief Адрес seed-реле DHT HOST:PORT (--dht; onion). \else \brief The seed relay DHT address HOST:PORT (--dht; onion). \endif */
+    std::string dht_addr;
+    /** \if RUSSIAN \brief node_id seed-реле hex64 (--dht-node; onion). \else \brief The seed relay node_id hex64 (--dht-node; onion). \endif */
+    std::string dht_node_id;
+    /** \if RUSSIAN \brief Доступный host для анонса в onion-дескрипторе (--advertise; onion; по умолчанию 127.0.0.1). \else \brief The reachable host to advertise in the onion descriptor (--advertise; onion; default 127.0.0.1). \endif */
+    std::string advertise_host;
 };
 
 // Read one line from stdin byte-by-byte (no std::cin buffering, so the same
@@ -468,6 +496,119 @@ void run_chat(net::TcpConnection& conn, protocol::Session& session)
     conn.close();
 }
 
+// Onion chat (ONION.md sec. 13): the same loop as run_chat, but over an
+// OnionConnection (message-level send/recv with a poll timeout, not blocking
+// frames). The receiver polls recv() so it notices stop promptly; the sender
+// reads stdin lines. Session::seal/open are not thread-safe, so both directions
+// take session_mtx; console output is serialized by print_mtx.
+void recv_loop_onion(onion::OnionConnection& conn,
+                     protocol::Session&      session,
+                     std::atomic<bool>&      stop,
+                     std::mutex&             session_mtx,
+                     std::mutex&             print_mtx)
+{
+    for (;;)
+    {
+        if (stop.load())
+            break;
+        std::vector<uint8_t> wire;
+        if (!conn.recv(wire, 200))
+            continue; // poll timeout: re-check stop
+        protocol::MessageType type = protocol::MessageType::kMsgText;
+        std::vector<uint8_t>  body;
+        try
+        {
+            const std::lock_guard<std::mutex> lk(session_mtx);
+            body = session.open(wire, type);
+        }
+        catch (const std::exception& e)
+        {
+            const std::lock_guard<std::mutex> lk(print_mtx);
+            std::cout << i18n::format(gettext("peer message error: {0}"), e.what()) << "\n";
+            break;
+        }
+        const std::lock_guard<std::mutex> lk(print_mtx);
+        if (type == protocol::MessageType::kMsgText)
+            std::cout << i18n::format(gettext("peer: {0}"), sanitize_peer_text(body)) << "\n";
+        else
+            std::cout << i18n::format(gettext("(unsupported message type {0}, {1} bytes)"),
+                                      static_cast<int>(type),
+                                      body.size())
+                      << "\n";
+    }
+    stop.store(true); // end the sender too (local EOF or a session error)
+}
+
+void send_loop_onion(onion::OnionConnection&  conn,
+                     protocol::Session&       session,
+                     const std::atomic<bool>& stop,
+                     std::mutex&              session_mtx,
+                     std::mutex&              print_mtx)
+{
+    std::string line;
+    for (;;)
+    {
+        if (stop.load())
+            break;
+        struct pollfd pfd{};
+        pfd.fd       = STDIN_FILENO;
+        pfd.events   = POLLIN;
+        const int pr = ::poll(&pfd, 1, 100);
+        if (pr < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if ((pfd.revents & POLLIN) == 0)
+        {
+            if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+                break; // stdin EOF or error
+            continue;  // poll timeout: re-check stop
+        }
+        char          c{};
+        const ssize_t n = ::read(STDIN_FILENO, &c, 1);
+        if (n <= 0)
+            break; // stdin EOF
+        if (c != '\n')
+        {
+            if (c != '\r')
+                line += c;
+            continue;
+        }
+        if (line.empty())
+            continue;
+        try
+        {
+            const std::lock_guard<std::mutex> lk(session_mtx);
+            conn.send(session.seal(protocol::MessageType::kMsgText,
+                                   0,
+                                   std::span<const uint8_t>(
+                                           reinterpret_cast<const uint8_t*>(line.data()), line.size())));
+        }
+        catch (const std::exception& e)
+        {
+            const std::lock_guard<std::mutex> lk(print_mtx);
+            std::cout << i18n::format(gettext("send failed: {0}"), e.what()) << "\n";
+            break;
+        }
+        line.clear();
+    }
+}
+
+void run_chat_onion(onion::OnionConnection& conn, protocol::Session& session)
+{
+    std::atomic<bool> stop{ false };
+    std::mutex        session_mtx;
+    std::mutex        print_mtx;
+
+    std::thread recv_thread([&] { recv_loop_onion(conn, session, stop, session_mtx, print_mtx); });
+    send_loop_onion(conn, session, stop, session_mtx, print_mtx);
+
+    stop.store(true);
+    recv_thread.join();
+}
+
 // nodeid mode: print the local DHT node id (hex) derived from the identity
 // key, for use in bootstrap configs and the DNS-seed manifest.
 int do_nodeid(Options& opt)
@@ -578,6 +719,169 @@ std::pair<std::string, uint16_t> parse_host_port(const std::string& s, const cha
     return { s.substr(0, colon), parse_port(s.substr(colon + 1)) };
 }
 
+// The passive side's route resolver (ONION.md sec. 11): discover the caller's
+// onion route from its handshake init (the first datagram received) -- ikpub ->
+// node_id -> the caller's onion descriptor -> intro point; the chain is the
+// single seed-relay hop. Runs on the connection's receive thread.
+onion::PeerRouteResolver make_route_resolver(dht::DhtNode* dht_node, const onion::OnionHop& hop, uint64_t now)
+{
+    return [dht_node, hop, now](std::span<const uint8_t> payload) -> std::optional<onion::OnionPeerRoute>
+    {
+        protocol::HandshakeInitMsg init;
+        if (!protocol::parse_init(payload, init))
+            return std::nullopt; // not a handshake init
+        const dht::NodeId peer_id = dht::node_id_from_public_key(init.ikpub);
+        const auto        peer    = onion::resolve_onion_descriptor(*dht_node, peer_id, now);
+        if (!peer)
+            return std::nullopt; // the caller published no descriptor
+        onion::OnionPeerRoute route;
+        route.onion_addr = peer->descriptor.onion_addr;
+        route.hops       = { hop };
+        return route;
+    };
+}
+
+// onion mode, side B (--listen): register the name, publish the onion
+// descriptor, wait for a caller, run the handshake (responder) and chat.
+int do_onion_listen(Options&               opt,
+                    const crypto::KeyPair& id,
+                    dht::DhtNode&          dht_node,
+                    const onion::OnionHop& seed_hop,
+                    uint64_t               now,
+                    const std::string&     advertise)
+{
+    dht_node.store(identity::make_name_record(id, opt.onion_name, now));
+    std::cout << i18n::format(gettext("name registered: {0}"), opt.onion_name) << "\n";
+
+    // Passive onion connection: discovers the caller from its handshake init.
+    onion::OnionConnection conn("0.0.0.0", 0, make_route_resolver(&dht_node, seed_hop, now));
+
+    // Publish our onion descriptor (intro = the connection's socket).
+    onion::OnionDescriptor desc;
+    desc.onion_addr    = dht::Endpoint{ advertise, conn.local_port() };
+    desc.advertised_ip = advertise;
+    dht_node.store(onion::make_onion_descriptor_record(id, desc, now));
+    std::cout << gettext("waiting for connection...") << std::flush;
+
+    // Wait for the caller's handshake init.
+    std::vector<uint8_t> init_bytes;
+    if (!conn.recv(init_bytes, 120000))
+        throw std::runtime_error(gettext("timed out waiting for the peer"));
+    protocol::HandshakeInitMsg init;
+    if (!protocol::parse_init(init_bytes, init))
+        throw std::runtime_error(gettext("malformed handshake message from peer"));
+    std::cout << "\n" << gettext("peer connected") << "\n";
+
+    const std::vector<uint8_t>  peer_fp = protocol::init_peer_fingerprint(init);
+    std::vector<uint8_t>        expected;
+    const std::vector<uint8_t>* expected_ptr = nullptr;
+    if (trust_decision(peer_fp, opt, expected))
+        expected_ptr = &expected;
+
+    const crypto::KeyPair      epk = crypto::KeyPair::generate();
+    protocol::HandshakeRespMsg resp;
+    const protocol::SessionKeys keys = protocol::responder_finish(init, id, epk, resp, expected_ptr);
+    conn.send(protocol::serialize_resp(resp));
+
+    protocol::Session session(keys, id.fingerprint(), peer_fp);
+    run_chat_onion(conn, session);
+    return 0;
+}
+
+// onion mode, side A (the name): resolve the peer, publish the onion
+// descriptor, run the handshake (initiator) and chat.
+int do_onion_connect(Options&               opt,
+                     const crypto::KeyPair& id,
+                     dht::DhtNode&          dht_node,
+                     const onion::OnionHop& seed_hop,
+                     uint64_t               now,
+                     const std::string&     advertise)
+{
+    // Resolve the peer by name -> pub -> node_id -> onion descriptor.
+    const auto peer_pub = identity::resolve_name(dht_node, opt.onion_name, now);
+    if (!peer_pub)
+        throw std::runtime_error(i18n::format(gettext("name not found: {0}"), opt.onion_name));
+    const dht::NodeId peer_node_id = dht::node_id_from_public_key(*peer_pub);
+    const auto peer_desc = onion::lookup_onion_descriptor(dht_node, peer_node_id, *peer_pub, now);
+    if (!peer_desc)
+        throw std::runtime_error(gettext("the peer published no onion descriptor"));
+
+    // Active onion connection: the chain via the seed relay to the peer's intro.
+    onion::OnionConnection conn(
+            "0.0.0.0", 0, std::vector<onion::OnionHop>{ seed_hop }, peer_desc->onion_addr);
+
+    // Publish our onion descriptor (the peer discovers us from our init via it,
+    // to reply).
+    onion::OnionDescriptor desc;
+    desc.onion_addr    = dht::Endpoint{ advertise, conn.local_port() };
+    desc.advertised_ip = advertise;
+    dht_node.store(onion::make_onion_descriptor_record(id, desc, now));
+
+    // Handshake: we initiate.
+    const crypto::KeyPair            epk  = crypto::KeyPair::generate();
+    const protocol::HandshakeInitMsg init = protocol::create_hs_init(id, epk);
+    conn.send(protocol::serialize_init(init));
+
+    std::vector<uint8_t> resp_bytes;
+    if (!conn.recv(resp_bytes, 120000))
+        throw std::runtime_error(gettext("timed out waiting for the peer"));
+    protocol::HandshakeRespMsg resp;
+    if (!protocol::parse_resp(resp_bytes, resp))
+        throw std::runtime_error(gettext("malformed handshake message from peer"));
+
+    const std::vector<uint8_t>  peer_fp = protocol::resp_peer_fingerprint(resp);
+    std::vector<uint8_t>        expected;
+    const std::vector<uint8_t>* expected_ptr = nullptr;
+    if (trust_decision(peer_fp, opt, expected))
+        expected_ptr = &expected;
+
+    const protocol::SessionKeys keys = protocol::initiator_finish(init, resp, id, epk, expected_ptr);
+    protocol::Session session(keys, id.fingerprint(), peer_fp);
+    run_chat_onion(conn, session);
+    return 0;
+}
+
+// onion mode: chat with a peer by name over onion (ONION.md sec. 11-13). Both
+// sides are symmetric p2p nodes; --listen makes this side B (accepts), otherwise
+// A (initiates by the peer name). The seed relay (--dht/--dht-node) is the DHT
+// contact and the single onion chain hop.
+int do_onion(Options& opt)
+{
+    // The transport owns the identity and signs every DHT request with it (PoP).
+    net::TcpTransport      transport(load_or_create_identity(opt));
+    const crypto::KeyPair& id          = transport.identity();
+    const dht::NodeId      own_node_id = dht::node_id_from_public_key(id);
+    std::cout << i18n::format(gettext("local identity: {0}"), crypto::format_fingerprint(id.fingerprint()))
+              << "\n";
+
+    const auto [seed_host, seed_port] = parse_host_port(opt.dht_addr, "--dht");
+    dht::NodeId seed_node_id;
+    if (!dht::NodeId::from_hex(opt.dht_node_id, seed_node_id))
+        throw std::runtime_error(gettext("invalid --dht-node (expected 64 hex characters)"));
+
+    // Join the DHT through the seed relay.
+    dht::DhtNode dht_node(own_node_id, transport, dht::DhtNode::kDefaultK, nullptr, dht::Endpoint{});
+    dht_node.join({ dht::NodeContact{ seed_node_id, dht::Endpoint{ seed_host, seed_port } } });
+    std::cout << i18n::format(gettext("joined DHT via seed {0}:{1}"), seed_host, seed_port) << "\n";
+
+    const uint64_t    now       = now_ms();
+    const std::string advertise = opt.advertise_host.empty() ? "127.0.0.1" : opt.advertise_host;
+
+    // The seed relay's onion hop: its onion descriptor (published by relayd).
+    const auto seed_route = onion::resolve_onion_descriptor(dht_node, seed_node_id, now);
+    if (!seed_route)
+        throw std::runtime_error(
+                gettext("the seed relay published no onion descriptor (enable onion and "
+                        "advertise_host in relayd)"));
+    const onion::OnionHop seed_hop{
+        seed_node_id, seed_route->pub, seed_route->descriptor.onion_addr, seed_route->descriptor.advertised_ip
+    };
+
+    if (opt.onion_listen)
+        return do_onion_listen(opt, id, dht_node, seed_hop, now, advertise);
+    return do_onion_connect(opt, id, dht_node, seed_hop, now, advertise);
+}
+
 // Parse an option value as a number in [lo, hi].
 uint32_t parse_bounded(const std::string& s, uint32_t lo, uint32_t hi, const char* name)
 {
@@ -675,8 +979,8 @@ net::NatMapping nat_probe(const net::UdpSocket&    sock,
 void validate_mode(const std::vector<std::string>& pos, Options& o)
 {
     if (pos.empty())
-        throw std::runtime_error(
-                gettext("missing mode: expected 'listen', 'connect', 'nodeid' or 'punch'"));
+        throw std::runtime_error(gettext(
+                "missing mode: expected 'listen', 'connect', 'nodeid', 'punch' or 'onion'"));
 
     const std::string& mode = pos[0];
     if (mode == "listen")
@@ -704,6 +1008,15 @@ void validate_mode(const std::vector<std::string>& pos, Options& o)
         if (o.relay.empty() || o.addr_echo.empty())
             throw std::runtime_error(
                     gettext("punch requires --relay HOST:PORT and --addr-echo HOST:PORT"));
+    }
+    else if (mode == "onion")
+    {
+        if (pos.size() != 2)
+            throw std::runtime_error(gettext("onion requires the peer name"));
+        o.onion_name = pos[1];
+        if (o.dht_addr.empty() || o.dht_node_id.empty())
+            throw std::runtime_error(
+                    gettext("onion requires --dht HOST:PORT and --dht-node NODE_ID"));
     }
     else
     {
@@ -782,6 +1095,22 @@ Options parse_args(const std::vector<std::string>& args)
         else if (a == "--nat-probe")
         {
             o.nat_probe = value("--nat-probe");
+        }
+        else if (a == "--listen")
+        {
+            o.onion_listen = true;
+        }
+        else if (a == "--dht")
+        {
+            o.dht_addr = value("--dht");
+        }
+        else if (a == "--dht-node")
+        {
+            o.dht_node_id = value("--dht-node");
+        }
+        else if (a == "--advertise")
+        {
+            o.advertise_host = value("--advertise");
         }
         else
         {
@@ -1020,6 +1349,7 @@ void print_usage()
             "  p33r0x-ctl connect [options] HOST PORT\n"
             "  p33r0x-ctl nodeid [options]\n"
             "  p33r0x-ctl punch [options] PEER_FINGERPRINT\n"
+            "  p33r0x-ctl onion [--listen] NAME [options]   onion chat with a peer by name\n"
             "  p33r0x-ctl --version\n"
             "  p33r0x-ctl --help\n"
             "\n"
@@ -1041,6 +1371,12 @@ void print_usage()
             "10)\n"
             "  --nat-probe HOST:PORT  second addr-echo endpoint: classify the NAT\n"
             "                        (cone/symmetric); printed after failures\n"
+            "  --listen            onion mode: this side accepts (B); otherwise it initiates by\n"
+            "                        the peer name (A)\n"
+            "  --dht HOST:PORT     seed relay DHT address (required for onion)\n"
+            "  --dht-node NODE_ID  seed relay node_id, 64 hex chars (required for onion)\n"
+            "  --advertise HOST    reachable host to advertise in the onion descriptor\n"
+            "                        (default: 127.0.0.1)\n"
             "  --catalog-dir DIR   locale catalog directory (development runs)\n")
               << "\n";
 }
@@ -1099,6 +1435,8 @@ int main(int argc, char** argv)
             return do_nodeid(opt);
         if (opt.mode == "punch")
             return do_punch(opt);
+        if (opt.mode == "onion")
+            return do_onion(opt);
         return do_connect(opt);
     }
     catch (const std::exception& e)
