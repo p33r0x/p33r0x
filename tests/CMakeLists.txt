@@ -201,6 +201,17 @@ target_include_directories(test_onion_connection PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_connection)
 
+# Onion session with dynamic reply-path discovery (ONION.md §11, step 8e-2a):
+# symmetric p2p nodes - A starts the chat by name, B discovers A's route from
+# the handshake init (PeerRouteResolver) and replies; bidirectional sealed
+# session over onion.
+add_executable(test_onion_session onion/test_onion_session.cpp)
+target_link_libraries(test_onion_session PRIVATE p33r0x_core GTest::gtest
+                           GTest::gtest_main)
+target_include_directories(test_onion_session PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_session)
+
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)
 target_link_libraries(test_bootstrap PRIVATE p33r0x_core GTest::gtest

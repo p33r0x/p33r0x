@@ -459,8 +459,13 @@ UDP (stateless).
    обе стороны через свои цепочки; handshake транспорт-агонстичен);
    ✅ 8d — надёжность сессии поверх UDP (`core/onion/onion_connection` —
    переиспользована ARQ-машина `net::ReliableArq`);
-   8e — ctl: гибрид (прямо, иначе onion) + `--always-onion` + индикатор +
-   guard-сэмплинг из bootstrap/DNS-seed.
+   ✅ 8e-1 — сервис имён (`core/identity/name_service`: имя -> аккаунт,
+   домен-тег `p33r0x/username/v1`, first-come-first-served);
+   ✅ 8e-2a — onion-сессия с динамическим поиском ответного пути (симметричные
+   p2p-узлы: пассивный `OnionConnection` + `PeerRouteResolver` — B находит
+   маршрут к A из его handshake-init, ikpub -> node_id -> дескриптор A);
+   8e-2b — ctl: гибрид (прямо, иначе onion) + `--always-onion` + индикатор +
+   guard-сэмплинг из bootstrap/DNS-seed + поиск пира по имени.
 9. **Traffic-analysis v1** (фикс-размеры/padding/jitter) + честная
    документация ограничений.
 

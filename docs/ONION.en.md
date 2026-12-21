@@ -492,8 +492,13 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    test: chat in both directions through their own chains; the handshake is
    transport-agnostic); ✅ 8d — session reliability over UDP
    (`core/onion/onion_connection` — the `net::ReliableArq` machine is reused);
-   8e — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator +
-   guard sampling from bootstrap/DNS-seed.
+   ✅ 8e-1 — the name service (`core/identity/name_service`: name -> account,
+   domain tag `p33r0x/username/v1`, first-come-first-served);
+   ✅ 8e-2a — the onion session with dynamic return-path discovery (symmetric
+   p2p nodes: a passive `OnionConnection` + `PeerRouteResolver` — B discovers
+   the route to A from A's handshake init, ikpub -> node_id -> A's descriptor);
+   8e-2b — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator
+   + guard sampling from bootstrap/DNS-seed + finding the peer by name.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
    documentation.
 

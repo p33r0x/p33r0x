@@ -36,6 +36,18 @@ uint64_t now_ms()
                                          .count());
 }
 
+// The onion inner is [len u16 LE][arq_packet][padding]; recover the ARQ packet
+// by the length prefix (see onion_wrap). False if the datagram is malformed.
+bool extract_arq_packet(std::span<const uint8_t> data, net::ReliablePacket& pkt)
+{
+    if (data.size() < 2)
+        return false;
+    const std::size_t arq_len = data[0] | (static_cast<std::size_t>(data[1]) << 8);
+    if (data.size() < 2 + arq_len)
+        return false;
+    return net::decode_reliable_packet(data.subspan(2, arq_len), pkt);
+}
+
 } // namespace
 
 OnionConnection::OnionConnection(const std::string&           bind_host,
@@ -57,6 +69,21 @@ OnionConnection::OnionConnection(const std::string&           bind_host,
     thread_ = std::thread([this] { run(); });
 }
 
+OnionConnection::OnionConnection(const std::string&     bind_host,
+                                 std::uint16_t          bind_port,
+                                 PeerRouteResolver      resolver,
+                                 OnionConnectionOptions options) :
+    socket_(net::UdpSocket::bind(bind_host, bind_port)),
+    resolver_(std::move(resolver)),
+    peer_known_(false),
+    options_(options),
+    arq_(options.rto_ms)
+{
+    // Passive side: the route is discovered from the first datagram (run()).
+    socket_.set_timeouts(0, options_.poll_ms);
+    thread_ = std::thread([this] { run(); });
+}
+
 OnionConnection::~OnionConnection()
 {
     stop_.store(true);
@@ -73,8 +100,10 @@ void OnionConnection::send(std::span<const uint8_t> message)
     std::vector<uint8_t> onion_packet;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        const std::vector<uint8_t>        arq_packet = arq_.prepare_send(message, now_ms());
-        onion_packet                                 = onion_wrap(arq_packet);
+        if (!peer_known_)
+            throw std::logic_error("onion connection: passive side not yet established");
+        const std::vector<uint8_t> arq_packet = arq_.prepare_send(message, now_ms());
+        onion_packet                          = onion_wrap(arq_packet);
     }
     // Best-effort send (outside the mutex; the kernel serialises sendto). The
     // ARQ retransmits if it is lost.
@@ -138,46 +167,57 @@ void OnionConnection::run()
         if (!recv_ok)
             continue; // timeout: check stop_ again
 
-        // Onion-wrapped packets to send back (acks + retransmissions), built
-        // under the mutex (the crypto is serialised within the connection).
+        net::ReliablePacket pkt;
+        if (!extract_arq_packet(data, pkt))
+            continue; // not an ARQ packet: drop silently
+
+        // Passive side: on the first datagram, discover the peer's route from
+        // its payload (the handshake init). The resolver runs OUTSIDE the
+        // mutex (it does a DHT lookup + chain building); the route is applied
+        // under the mutex below, together with the ARQ processing.
+        std::optional<OnionPeerRoute> discovered;
+        if (!peer_known_)
+        {
+            try
+            {
+                discovered = resolver_(pkt.payload);
+            }
+            catch (const std::exception&)
+            {
+                discovered = std::nullopt;
+            }
+            if (!discovered)
+                continue; // cannot discover the peer: drop this datagram
+        }
+
+        // Apply the discovered route (if any) + ARQ processing, under one
+        // mutex hold (the crypto is serialised within the connection).
         std::vector<std::vector<uint8_t>> to_send;
         bool                              delivered = false;
         {
             const std::lock_guard<std::mutex> lock(mutex_);
-            net::ReliablePacket               pkt;
-            // The onion inner is [len u16 LE][arq_packet][padding]; recover the
-            // ARQ packet by the length prefix (see onion_wrap).
-            const std::span<const uint8_t> view(data);
-            std::span<const uint8_t>       arq_view;
-            bool                           have_arq = false;
-            if (view.size() >= 2)
+            if (discovered)
             {
-                const std::size_t arq_len = view[0] | (static_cast<std::size_t>(view[1]) << 8);
-                if (view.size() >= 2 + arq_len)
-                {
-                    arq_view = view.subspan(2, arq_len);
-                    have_arq = true;
-                }
+                hops_       = discovered->hops;
+                peer_intro_ = discovered->onion_addr;
+                peer_known_ = true;
             }
-            if (have_arq && net::decode_reliable_packet(arq_view, pkt))
+            try
             {
-                try
-                {
-                    const std::vector<uint8_t> reply = arq_.process_received(pkt);
-                    if (!reply.empty())
-                        to_send.push_back(onion_wrap(reply));
-                    delivered = arq_.has_delivered();
-                    std::vector<std::vector<uint8_t>> retransmits;
-                    arq_.retransmit_due(now_ms(), retransmits);
-                    for (auto& p : retransmits)
-                        to_send.push_back(onion_wrap(p));
-                }
-                catch (const std::exception&)
-                {
-                    // A wrap failure must not kill the thread: the peer
-                    // retransmits the DATA and the ack is retried.
-                    to_send.clear();
-                }
+                const std::vector<uint8_t> reply = arq_.process_received(pkt);
+                if (!reply.empty())
+                    to_send.push_back(onion_wrap(reply));
+                delivered = arq_.has_delivered();
+                std::vector<std::vector<uint8_t>> retransmits;
+                arq_.retransmit_due(now_ms(), retransmits);
+                for (auto& p : retransmits)
+                    to_send.push_back(onion_wrap(p));
+            }
+            catch (const std::exception&)
+            {
+                // A wrap failure must not kill the thread: the peer
+                // retransmits the DATA and the ack is retried.
+                to_send.clear();
             }
         }
         // Best-effort send (outside the mutex).

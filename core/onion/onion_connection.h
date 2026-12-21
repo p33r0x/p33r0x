@@ -73,7 +73,9 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -112,6 +114,46 @@ struct OnionConnectionOptions
      */
     int poll_ms = 100;
 };
+
+/**
+ * \if RUSSIAN
+ * \brief Маршрут к peer'у: его intro-точка (final_dest) + цепочка hop'ов.
+ * \else
+ * \brief The route to a peer: its intro point (final_dest) + the chain of
+ *        hops.
+ * \endif
+ */
+struct OnionPeerRoute
+{
+    /** \if RUSSIAN \brief Intro-точка peer'а (куда последний hop пересылает inner). \else \brief The peer's intro point (where the last hop forwards the inner). \endif */
+    dht::Endpoint onion_addr;
+    /** \if RUSSIAN \brief Цепочка hop'ов к peer'у (первый — адрес отправки). \else \brief The chain of hops to the peer (the first — the send address). \endif */
+    std::vector<OnionHop> hops;
+};
+
+/**
+ * \if RUSSIAN
+ * \brief Резолвер маршрута peer'а из первой принятой датаграммы (пассивная
+ *        сторона, динамический поиск: ONION.md §11, шаг 8e-2a).
+ *
+ * Пир B не знает заранее, кто A (A начинает чат); B определяет маршрут к A из
+ * первой датаграммы A (handshake-init): `first_payload` — payload ARQ-пакета
+ * (байты init). Резолвер разбирает init (ikpub -> node_id -> onion-дескриптор
+ * A -> intro-точка) и строит цепочку к ней. std::nullopt — не удалось
+ * определить (датаграмма не init / дескриптор не найден).
+ * \else
+ * \brief Resolves a peer's route from the first received datagram (the passive
+ *        side, dynamic discovery: ONION.md sec. 11, step 8e-2a).
+ *
+ * Peer B does not know A in advance (A starts the chat); B determines the route
+ * to A from A's first datagram (the handshake init): `first_payload` is the
+ * ARQ packet's payload (the init bytes). The resolver parses the init (ikpub ->
+ * node_id -> A's onion descriptor -> intro point) and builds the chain to it.
+ * std::nullopt — could not resolve (the datagram is not an init / no descriptor).
+ * \endif
+ */
+using PeerRouteResolver =
+        std::function<std::optional<OnionPeerRoute>(std::span<const uint8_t> first_payload)>;
 
 /**
  * \if RUSSIAN
@@ -155,6 +197,27 @@ public:
                     const std::vector<OnionHop>& hops,
                     const dht::Endpoint&         peer_intro,
                     OnionConnectionOptions       options = {});
+
+    /**
+     * \if RUSSIAN
+     * \brief Пассивная сторона (динамический поиск, ONION.md §11): bind
+     *        локального intro-сокета; маршрут к peer'у определяется `resolver`
+     *        из первой принятой датаграммы (см. PeerRouteResolver). До поиска
+     *        send() бросает std::logic_error. Бросает NetError, если сокет не
+     *        привязать.
+     * \else
+     * \brief The passive side (dynamic discovery, ONION.md sec. 11): binds the
+     *        local intro socket; the route to the peer is determined by
+     *        `resolver` from the first received datagram (see
+     *        PeerRouteResolver). Before discovery, send() throws
+     *        std::logic_error. Throws NetError if the socket cannot be bound.
+     * \endif
+     */
+    OnionConnection(const std::string&     bind_host,
+                    std::uint16_t          bind_port,
+                    PeerRouteResolver      resolver,
+                    OnionConnectionOptions options = {});
+
     /** \if RUSSIAN \brief Останавливает поток (stop + join + close). \else \brief Stops the thread (stop + join + close). \endif */
     ~OnionConnection();
 
@@ -241,6 +304,26 @@ private:
     std::vector<OnionHop> hops_;
     /** \if RUSSIAN \brief Intro-точка peer'а (final_dest последнего hop'а). \else \brief The peer's intro point (the last hop's final_dest). \endif */
     dht::Endpoint peer_intro_;
+    /**
+     * \if RUSSIAN
+     * \brief Резолвер маршрута (пассивная сторона); пуст у активной.
+     * \else
+     * \brief The route resolver (passive side); empty for the active side.
+     * \endif
+     */
+    PeerRouteResolver resolver_;
+    /**
+     * \if RUSSIAN
+     * \brief Маршрут к peer'а уже известен (активная — сразу; пассивная —
+     *        после поиска из первой датаграммы). Под мьютексом (наряду с
+     *        hops_/peer_intro_).
+     * \else
+     * \brief The route to the peer is known (active — immediately; passive —
+     *        after discovery from the first datagram). Under the mutex (along
+     *        with hops_/peer_intro_).
+     * \endif
+     */
+    bool peer_known_ = true;
     /** \if RUSSIAN \brief Настройки (RTO, poll). \else \brief The settings (RTO, poll). \endif */
     OnionConnectionOptions options_;
     /** \if RUSSIAN \brief ARQ-машина соединения (под мьютексом). \else \brief The connection's ARQ machine (under the mutex). \endif */
