@@ -424,7 +424,19 @@ UDP does not work / is blocked** in the network; the main path is always UDP
 ## 15. Traffic-analysis v1 + honest limits (PLAN §5.7)
 
 **v1 (phase 3):** fixed cell/packet sizes (1232 B, §6), padding to fixed
-length + shuffle (§7), keepalive jitter. Documented honestly:
+length + shuffle (§7), keepalive jitter.
+
+**Keepalive (step 9, implemented):** an idle onion session
+(`OnionConnection`) sends an ARQ keepalive through the chain every
+interval — it holds the NAT mapping and the peer's liveness. The base
+interval is 25 s + a uniform jitter in [0, 15 s]
+(`keepalive_interval_ms` / `keepalive_jitter_ms` in
+`OnionConnectionOptions`): a fixed-period packet would be a recognisable
+TA pattern. Any traffic pushes the send back (idle-based); the packet is
+the existing ARQ `Keepalive` (one-way, no reply), the wire format does
+not change (no protocol version bump).
+
+Documented honestly:
 - Against a **global active adversary** controlling the chain's entries
   (A's guards) AND exits (the recipient's intro point), v1 gives **no**
   protection from time/volume correlation (traffic confirmation) — as Tor v1
@@ -510,8 +522,9 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    seed relay; deferred to 8e-3: the hybrid (direct, else onion) +
    `--always-onion` + the indicator (§14), the guard sampling
    (`ensure_guards`), and the reply relay through NAT.
-9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
-   documentation.
+9. ✅ **Traffic-analysis v1** (fixed sizes/padding — steps 6-7; the
+   keepalive jitter — `OnionConnection`, §15) + honest limitation
+   documentation (§15 above).
 
 PoP (step 1) — before the onion core, as decided. Steps 2–9 build on each
 other.

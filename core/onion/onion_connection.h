@@ -113,6 +113,34 @@ struct OnionConnectionOptions
      * \endif
      */
     int poll_ms = 100;
+    /**
+     * \if RUSSIAN
+     * \brief Интервал keepalive, мс: простаивающее соединение (нет трафика
+     *        ни туда, ни обратно) отправляет ARQ-keepalive через цепочку —
+     *        держит NAT-mapping и живость пира (ONION.md §15). 0 —
+     *        keepalive выключен.
+     * \else
+     * \brief The keepalive interval, ms: an idle connection (no traffic in
+     *        either direction) sends an ARQ keepalive through the chain —
+     *        it holds the NAT mapping and the peer's liveness (ONION.md
+     *        sec. 15). 0 disables the keepalive.
+     * \endif
+     */
+    std::uint64_t keepalive_interval_ms = 25000;
+    /**
+     * \if RUSSIAN
+     * \brief Джиттер интервала keepalive, мс: к базовому интервалу
+     *        добавляется равномерная случайная величина [0, jitter] —
+     *        пакет с фикс-периодом был бы узнаваемым TA-паттерном
+     *        (TA v1, ONION.md §15).
+     * \else
+     * \brief The keepalive interval jitter, ms: a uniform random value in
+     *        [0, jitter] is added to the base interval — a fixed-period
+     *        packet would be a recognisable TA pattern (TA v1, ONION.md
+     *        sec. 15).
+     * \endif
+     */
+    std::uint64_t keepalive_jitter_ms = 15000;
 };
 
 /**
@@ -268,6 +296,11 @@ public:
      */
     std::size_t unacked_count();
 
+    /** \if RUSSIAN \brief Сколько keepalive отправлено этим соединением (тесты / диагностика). \else \brief How many keepalives this connection sent (tests / diagnostics). \endif */
+    std::uint64_t keepalives_sent() const { return keepalives_sent_.load(); }
+    /** \if RUSSIAN \brief Сколько keepalive принято этим соединением (тесты / диагностика). \else \brief How many keepalives this connection received (tests / diagnostics). \endif */
+    std::uint64_t keepalives_received() const { return keepalives_received_.load(); }
+
 private:
     /**
      * \if RUSSIAN
@@ -297,6 +330,50 @@ private:
      * \endif
      */
     std::vector<uint8_t> onion_wrap(std::span<const uint8_t> arq_packet);
+
+    /**
+     * \if RUSSIAN
+     * \brief Отправить keepalive, если пришёл срок и соединение простаивало
+     *        (idle-based: любой трафик отодвигает срок). Вызывается из
+     *        фонового потока на poll-таймауте; отправка вне мьютекса
+     *        (best-effort).
+     * \else
+     * \brief Send a keepalive when its time came and the connection has been
+     *        idle (idle-based: any traffic pushes the time back). Called from
+     *        the background thread on a poll timeout; the send is outside the
+     *        mutex (best-effort).
+     * \endif
+     */
+    void maybe_keepalive();
+    /**
+     * \if RUSSIAN
+     * \brief Следующий интервал keepalive, мс: базовый + равномерный джиттер
+     *        [0, keepalive_jitter_ms] (crypto::random_bytes).
+     * \else
+     * \brief The next keepalive interval, ms: the base + a uniform jitter in
+     *        [0, keepalive_jitter_ms] (crypto::random_bytes).
+     * \endif
+     */
+    std::uint64_t keepalive_delay() const;
+
+    /**
+     * \if RUSSIAN
+     * \brief Обработать принятый ARQ-пакет под одной удержкой мьютекса:
+     *        применить найденный маршрут (если есть), покормить ARQ, собрать
+     *        ack/ретрансмиссии (onion-завёрнутые) и признак доставки. Возвращает
+     *        пакеты для отправки; `delivered` — было ли что-то доставлено.
+     *        Вызывается из фонового потока вне мьютекса.
+     * \else
+     * \brief Process a received ARQ packet under one mutex hold: apply the
+     *        discovered route (if any), feed the ARQ, collect the
+     *        ack/retransmit packets (onion-wrapped) and the delivery flag.
+     *        Returns the packets to send; `delivered` — whether anything was
+     *        delivered. Called from the background thread outside the mutex.
+     * \endif
+     */
+    std::vector<std::vector<uint8_t>> process_datagram(const net::ReliablePacket& pkt,
+                                                       const std::optional<OnionPeerRoute>& discovered,
+                                                       bool& delivered);
 
     /** \if RUSSIAN \brief Локальный UDP-сокет: отправка onion-пакетов, приём сырых ARQ-пакетов. \else \brief The local UDP socket: sends onion packets, receives raw ARQ packets. \endif */
     net::UdpSocket socket_;
@@ -336,6 +413,12 @@ private:
     mutable std::mutex mutex_;
     /** \if RUSSIAN \brief Уведомляет recv() о новом сообщении или остановке. \else \brief Wakes recv() on a new message or a stop. \endif */
     std::condition_variable cv_;
+    /** \if RUSSIAN \brief Раннее время следующего keepalive, мс (system_clock); любой трафик отодвигает его. \else \brief The earliest time of the next keepalive, ms (system_clock); any traffic pushes it back. \endif */
+    std::uint64_t next_keepalive_ms_ = 0;
+    /** \if RUSSIAN \brief Счётчик отправленных keepalive. \else \brief The sent-keepalive counter. \endif */
+    std::atomic<std::uint64_t> keepalives_sent_{ 0 };
+    /** \if RUSSIAN \brief Счётчик принятых keepalive. \else \brief The received-keepalive counter. \endif */
+    std::atomic<std::uint64_t> keepalives_received_{ 0 };
 };
 
 } // namespace p33r0x::onion

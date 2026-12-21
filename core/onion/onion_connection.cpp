@@ -16,6 +16,7 @@
 
 #include "onion/onion_connection.h"
 
+#include "crypto/gost.h"
 #include "net/udp_reliable.h"
 #include "onion/onion_chain.h"
 
@@ -59,7 +60,8 @@ OnionConnection::OnionConnection(const std::string&           bind_host,
     hops_(hops),
     peer_intro_(peer_intro),
     options_(options),
-    arq_(options.rto_ms)
+    arq_(options.rto_ms),
+    next_keepalive_ms_(keepalive_delay())
 {
     if (hops_.empty())
         throw std::invalid_argument("onion connection: need at least one hop");
@@ -77,7 +79,8 @@ OnionConnection::OnionConnection(const std::string&     bind_host,
     resolver_(std::move(resolver)),
     peer_known_(false),
     options_(options),
-    arq_(options.rto_ms)
+    arq_(options.rto_ms),
+    next_keepalive_ms_(keepalive_delay())
 {
     // Passive side: the route is discovered from the first datagram (run()).
     socket_.set_timeouts(0, options_.poll_ms);
@@ -104,6 +107,8 @@ void OnionConnection::send(std::span<const uint8_t> message)
             throw std::logic_error("onion connection: passive side not yet established");
         const std::vector<uint8_t> arq_packet = arq_.prepare_send(message, now_ms());
         onion_packet                          = onion_wrap(arq_packet);
+        // Any traffic refreshes the NAT mapping: push the keepalive back.
+        next_keepalive_ms_ = now_ms() + keepalive_delay();
     }
     // Best-effort send (outside the mutex; the kernel serialises sendto). The
     // ARQ retransmits if it is lost.
@@ -148,6 +153,86 @@ std::vector<uint8_t> OnionConnection::onion_wrap(std::span<const uint8_t> arq_pa
     return build_onion_packet(hops_, payload, peer_intro_);
 }
 
+std::uint64_t OnionConnection::keepalive_delay() const
+{
+    std::uint64_t jitter = 0;
+    if (options_.keepalive_jitter_ms > 0)
+    {
+        // A uniform value in [0, jitter] per keepalive: a fixed period
+        // would be a recognisable traffic-analysis pattern (TA v1).
+        const std::vector<uint8_t> r = crypto::random_bytes(8);
+        std::uint64_t              v = 0;
+        for (std::size_t i = 0; i < r.size(); ++i)
+            v |= static_cast<std::uint64_t>(r[i]) << (8 * i);
+        jitter = v % (options_.keepalive_jitter_ms + 1);
+    }
+    return options_.keepalive_interval_ms + jitter;
+}
+
+void OnionConnection::maybe_keepalive()
+{
+    if (options_.keepalive_interval_ms == 0)
+        return; // the keepalive is disabled
+    std::vector<uint8_t> packet;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::uint64_t               now = now_ms();
+        if (!peer_known_ || now < next_keepalive_ms_)
+            return;
+        // The keepalive itself counts as activity: the next one is a full
+        // interval (with a fresh jitter) away.
+        next_keepalive_ms_ = now + keepalive_delay();
+        packet             = onion_wrap(net::encode_reliable_keepalive());
+    }
+    // Best-effort send (outside the mutex; the kernel serialises sendto).
+    try
+    {
+        socket_.send_to(hops_[0].onion_addr.host, hops_[0].onion_addr.port, packet);
+        ++keepalives_sent_;
+    }
+    catch (const net::NetError&) // NOLINT(bugprone-empty-catch)
+    {
+        // best-effort: the next keepalive retries
+    }
+}
+
+std::vector<std::vector<uint8_t>> OnionConnection::process_datagram(const net::ReliablePacket& pkt,
+                                                                    const std::optional<OnionPeerRoute>& discovered,
+                                                                    bool& delivered)
+{
+    std::vector<std::vector<uint8_t>> to_send;
+    delivered = false;
+    // Apply the discovered route (if any) + ARQ processing under one mutex
+    // hold (the crypto is serialised within the connection).
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (discovered)
+    {
+        hops_       = discovered->hops;
+        peer_intro_ = discovered->onion_addr;
+        peer_known_ = true;
+    }
+    // Any traffic refreshes the NAT mapping: push the keepalive back.
+    next_keepalive_ms_ = now_ms() + keepalive_delay();
+    try
+    {
+        const std::vector<uint8_t> reply = arq_.process_received(pkt);
+        if (!reply.empty())
+            to_send.push_back(onion_wrap(reply));
+        delivered = arq_.has_delivered();
+        std::vector<std::vector<uint8_t>> retransmits;
+        arq_.retransmit_due(now_ms(), retransmits);
+        for (const auto& p : retransmits)
+            to_send.push_back(onion_wrap(p));
+    }
+    catch (const std::exception&)
+    {
+        // A wrap failure must not kill the thread: the peer
+        // retransmits the DATA and the ack is retried.
+        to_send.clear();
+    }
+    return to_send;
+}
+
 void OnionConnection::run()
 {
     while (!stop_.load())
@@ -165,16 +250,21 @@ void OnionConnection::run()
             break; // a receive socket error: the connection is gone
         }
         if (!recv_ok)
-            continue; // timeout: check stop_ again
+        {
+            maybe_keepalive(); // poll timeout: the idle keepalive check
+            continue;          // check stop_ again
+        }
 
         net::ReliablePacket pkt;
         if (!extract_arq_packet(data, pkt))
             continue; // not an ARQ packet: drop silently
+        if (pkt.type == net::ReliableType::Keepalive)
+            ++keepalives_received_;
 
         // Passive side: on the first datagram, discover the peer's route from
         // its payload (the handshake init). The resolver runs OUTSIDE the
         // mutex (it does a DHT lookup + chain building); the route is applied
-        // under the mutex below, together with the ARQ processing.
+        // under the mutex inside process_datagram().
         std::optional<OnionPeerRoute> discovered;
         if (!peer_known_)
         {
@@ -190,38 +280,10 @@ void OnionConnection::run()
                 continue; // cannot discover the peer: drop this datagram
         }
 
-        // Apply the discovered route (if any) + ARQ processing, under one
-        // mutex hold (the crypto is serialised within the connection).
-        std::vector<std::vector<uint8_t>> to_send;
-        bool                              delivered = false;
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            if (discovered)
-            {
-                hops_       = discovered->hops;
-                peer_intro_ = discovered->onion_addr;
-                peer_known_ = true;
-            }
-            try
-            {
-                const std::vector<uint8_t> reply = arq_.process_received(pkt);
-                if (!reply.empty())
-                    to_send.push_back(onion_wrap(reply));
-                delivered = arq_.has_delivered();
-                std::vector<std::vector<uint8_t>> retransmits;
-                arq_.retransmit_due(now_ms(), retransmits);
-                for (auto& p : retransmits)
-                    to_send.push_back(onion_wrap(p));
-            }
-            catch (const std::exception&)
-            {
-                // A wrap failure must not kill the thread: the peer
-                // retransmits the DATA and the ack is retried.
-                to_send.clear();
-            }
-        }
+        bool delivered = false;
+        const std::vector<std::vector<uint8_t>> to_send = process_datagram(pkt, discovered, delivered);
         // Best-effort send (outside the mutex).
-        for (auto& p : to_send)
+        for (const auto& p : to_send)
         {
             try
             {

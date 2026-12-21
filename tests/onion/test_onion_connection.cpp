@@ -142,6 +142,43 @@ TEST(OnionConnection, ReliableBidirectionalDelivery)
     EXPECT_GE(relay1.forwarded(), 3u);
 }
 
+TEST(OnionConnection, IdleKeepaliveWithJitter)
+{
+    warm_up_crypto();
+
+    // The ReliableBidirectionalDelivery topology: one relay, two active
+    // connections with mutual routes. A fast, jitter-free interval keeps
+    // the timing deterministic (TA v1, ONION.md sec. 15).
+    const crypto::KeyPair       h1      = crypto::KeyPair::generate();
+    const dht::NodeId           h1_id   = dht::node_id_from_public_key(h1);
+    const std::uint16_t         h1_port = reserve_udp_port();
+    const onion::OnionHopServer relay1("127.0.0.1", h1_port, h1, h1_id);
+
+    const std::vector<onion::OnionHop> hops{
+        { h1_id, h1.pub_raw(), dht::Endpoint{ "127.0.0.1", h1_port }, "198.51.100.1" },
+    };
+
+    const std::uint16_t peer_port = reserve_udp_port();
+
+    onion::OnionConnectionOptions opts;
+    opts.keepalive_interval_ms = 100;
+    opts.keepalive_jitter_ms   = 0;
+    onion::OnionConnection conn_a("127.0.0.1", 0, hops, dht::Endpoint{ "127.0.0.1", peer_port }, opts);
+    onion::OnionConnection conn_peer(
+            "127.0.0.1", peer_port, hops, dht::Endpoint{ "127.0.0.1", conn_a.local_port() }, opts);
+
+    // Both sides are idle -> both send keepalives through the relay ...
+    ASSERT_TRUE(wait_for([&] { return conn_a.keepalives_sent() >= 2; }, 3000));
+    ASSERT_TRUE(wait_for([&] { return conn_peer.keepalives_sent() >= 2; }, 3000));
+    // ... and both receive the peer's keepalives (wait: the last one may
+    // still be in flight when the sender's counter reached 2).
+    ASSERT_TRUE(wait_for([&] { return conn_a.keepalives_received() >= 2; }, 3000));
+    ASSERT_TRUE(wait_for([&] { return conn_peer.keepalives_received() >= 2; }, 3000));
+    // Both sides received two keepalives -> the relay forwarded every one
+    // of both sides' keepalives.
+    EXPECT_GE(relay1.forwarded(), 4u);
+}
+
 TEST(OnionConnection, RejectsEmptyHopsAndOversizedMessage)
 {
     warm_up_crypto();
