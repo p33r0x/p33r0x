@@ -244,7 +244,7 @@ Project documents (bilingual — .ru.md / .en.md pairs):
 
 ## Status
 
-**Phases 1–2 and NAT traversal (steps A–B): done.**
+**Phases 1–3 and NAT traversal (steps A–B): done.**
 
 What is ready:
 
@@ -253,7 +253,8 @@ What is ready:
   - `core/crypto` — GOST primitives: 34.10-2012 signature, Streebog, Kuznechik,
     ECDH, HKDF/PBKDF2;
   - `core/identity` — password-protected key store, identity, device
-    certificate, rotation certificate, contacts;
+    certificate, rotation certificate, contacts, the name service
+    (name -> account);
   - `core/protocol` — handshake (mutual signatures, fingerprint verification,
     crypto-suite negotiation), session (envelopes, replay protection, TTL),
     suite registry `suite.h`;
@@ -262,29 +263,38 @@ What is ready:
     rendezvous relay (server + client);
   - `core/dht` — Kademlia node: NodeId, k-bucket routing table, owner-signed
     records, store/lookup with replication;
+  - `core/onion` — onion routing: Sphinx layers (GOST), PoP node
+    authentication, chains, intro points (signed onion descriptors in the
+    DHT), the guard store, a reliable message channel (ARQ over onion) with
+    an idle keepalive + jitter (TA v1);
   - `core/bootstrap` — the discovery chain config -> DNS (seed manifest) ->
     IRC -> mDNS (each method can be disabled in the config);
-  - `core/i18n` — gettext localization (`po/ru.po`, 106 strings).
-- **CLI** — `p33r0x-ctl` (`listen`/`connect`, TOFU fingerprint check,
-  encrypted and plaintext identity, Russian localization), `p33r0x-seedgen`
-  (DNS-seed manifest generator), `p33r0x-relayd` (seed node daemon:
-  rendezvous relay, DHT, addr-echo); installed to `<bindir>`.
-- **Quality** — 222 tests green (dev/asan/tsan/release); clang-tidy: 0 warnings;
-  documentation EN+RU: 0 warnings.
+  - `core/i18n` — gettext localization (`po/ru.po`, 154 strings).
+- **CLI** — `p33r0x-ctl` (`listen`/`connect`/`punch`/`onion`/`nodeid`, TOFU
+  fingerprint check, encrypted and plaintext identity, Russian
+  localization), `p33r0x-seedgen` (DNS-seed manifest generator),
+  `p33r0x-relayd` (seed node daemon: rendezvous relay, DHT, addr-echo,
+  onion-hop roles); installed to `<bindir>`.
+- **Quality** — 344 tests green (dev/asan/tsan/release); clang-tidy: 0
+  warnings; documentation EN+RU: 0 warnings.
 
 NAT traversal (PLAN §5.2): reliable UDP with hole punching; observed-address
 exchange via the DHT (step A: addr-echo, NAT probe, signed peer-address
 records) and via the rendezvous relay (step B). The >= 70% direct-connection
-success rate is measured on real networks (VPS); symmetric NATs will fall back
-to relays — packet forwarding comes with onion routing (phase 3).
+success rate is measured on real networks (VPS); symmetric NATs fall back to
+relays. Phase 3 adds onion routing: chat through relay chains
+(`p33r0x-ctl onion`, the seed relay as the chain hop) — details:
+`docs/ONION.en.md`.
 
 The fingerprint is bound to the crypto suite (docs/VERSIONING.en.md §6.1); the
 phase checklist (VERSIONING.en.md §10) is closed: the versioning and crypto
 agility infrastructure is in place — suite negotiation in signed handshake
 transcripts and a rotation certificate for key rotation.
 
-**Next**: verification on real NATs (phase 2 acceptance), then phase 3 —
-onion routing on GOST (PLAN §5.4–5.5). Details — PLAN.en.md §11.
+**Next**: phase 4 — the name service + TTL/mailbox with offline delivery
+(PLAN §11); the deferred onion items (8e-3: hybrid direct/onion, guard
+sampling, reply relay through NAT — docs/ONION.en.md §16). Details —
+PLAN.en.md §11.
 
 ## Community
 
