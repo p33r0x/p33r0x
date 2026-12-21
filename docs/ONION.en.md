@@ -479,10 +479,11 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
 8. **Hybrid + ctl + session reliability** (step 8 split into 8a-8e):
    ✅ 8a — the session envelope over onion (the e2e test: a real envelope, not
    a placeholder); ✅ 8b — the reply relay, the return path (branch A,
-   `core/onion/onion_reply`);
-   8c — the bidirectional session e2e; 8d — session reliability over UDP (§13);
-   8e — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator +
-   guard sampling from bootstrap/DNS-seed.
+   `core/onion/onion_reply`); ✅ 8c — the bidirectional session e2e (the e2e
+   test: chat in both directions through their own chains; the handshake is
+   transport-agnostic); 8d — session reliability over UDP (§13); 8e — ctl:
+   hybrid (direct, else onion) + `--always-onion` + the indicator + guard
+   sampling from bootstrap/DNS-seed.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
    documentation.
 

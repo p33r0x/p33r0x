@@ -35,6 +35,7 @@
 #include "onion/onion_chain.h"
 #include "onion/onion_descriptor.h"
 #include "onion/onion_relay.h"
+#include "onion/onion_reply.h"
 #include "protocol/handshake.h"
 #include "protocol/session.h"
 
@@ -196,4 +197,129 @@ TEST(OnionE2E, ChatOneToOneThroughRelaysOnly)
     ASSERT_TRUE(wait_for([&] { return relay1.forwarded() >= 1 && relay2.forwarded() >= 1; }));
     EXPECT_EQ(relay1.received(), 1u);
     EXPECT_EQ(relay2.received(), 1u);
+}
+
+// Acceptance test 2 (ONION.md §12): a full bidirectional session over onion.
+// The session is established by the handshake (transport-agnostic pure crypto,
+// done in-process here; in production it rides the chosen transport — ctl, step
+// 8e), then both sides exchange sealed messages through their own onion paths:
+// A -> the recipient via a chain to the recipient's intro point, and the
+// recipient -> A via a chain to A's reply relay (ONION.md §10 return path).
+// Each side receives FROM a relay (never directly from the peer) and opens the
+// message. Run: ./test_onion_e2e --gtest_filter=*Bidirectional*
+TEST(OnionE2E, BidirectionalSessionThroughRelays)
+{
+    const uint64_t now = 4'000'000;
+
+    // The two peers and the socket each side receives on.
+    const crypto::KeyPair a         = crypto::KeyPair::generate();
+    const crypto::KeyPair recipient = crypto::KeyPair::generate();
+    const dht::NodeId     aid       = dht::node_id_from_public_key(a);
+    const dht::NodeId     rid       = dht::node_id_from_public_key(recipient);
+    const net::UdpSocket  a_recv    = net::UdpSocket::bind("127.0.0.1", 0); // A's reply address
+    a_recv.set_timeouts(0, 3000);
+    const net::UdpSocket intro = net::UdpSocket::bind("127.0.0.1", 0); // the recipient's intro point
+    intro.set_timeouts(0, 3000);
+
+    // ---- All main-thread crypto FIRST (before any server thread) ----
+    // Handshake v1, in-process (the handshake is transport-agnostic; the onion
+    // carries the session envelopes).
+    const crypto::KeyPair            epk_a = crypto::KeyPair::generate();
+    const crypto::KeyPair            epk_b = crypto::KeyPair::generate();
+    const protocol::HandshakeInitMsg init  = protocol::create_hs_init(a, epk_a);
+    protocol::HandshakeRespMsg       resp;
+    const std::vector<uint8_t>       a_fp = a.fingerprint();
+    const std::vector<uint8_t>       r_fp = recipient.fingerprint();
+    const protocol::SessionKeys keys_b = protocol::responder_finish(init, recipient, epk_b, resp, &a_fp);
+    const protocol::SessionKeys keys_a = protocol::initiator_finish(init, resp, a, epk_a, &r_fp);
+    protocol::Session           session_a(keys_a, a_fp, r_fp);
+    protocol::Session           session_b(keys_b, r_fp, a_fp);
+
+    // Seal both chat messages (this initialises the kuz_ctr cache).
+    const std::vector<uint8_t> text_a = bytes("A-to-recipient");
+    const std::vector<uint8_t> env_a  = session_a.seal(
+            protocol::MessageType::kMsgText, 0, std::span<const uint8_t>(text_a.data(), text_a.size()));
+    const std::vector<uint8_t> text_b = bytes("recipient-to-A");
+    const std::vector<uint8_t> env_b  = session_b.seal(
+            protocol::MessageType::kMsgText, 0, std::span<const uint8_t>(text_b.data(), text_b.size()));
+
+    // A's registration frame (signed) and the chain relay hop (both directions
+    // use the same stateless hop). The recipient's descriptor record is signed
+    // below; the Streebog cache is already up from the handshake.
+    const std::vector<uint8_t> registration =
+            onion::make_reply_registration(a, "127.0.0.1", a_recv.local_port());
+    const crypto::KeyPair h1    = crypto::KeyPair::generate();
+    const dht::NodeId     h1_id = dht::node_id_from_public_key(h1);
+
+    // The recipient publishes its onion descriptor (intro point).
+    dht::DhtNode           dht_node = make_dht(now);
+    onion::OnionDescriptor recip_desc;
+    recip_desc.onion_addr    = dht::Endpoint{ "127.0.0.1", intro.local_port() };
+    recip_desc.advertised_ip = "198.51.100.9";
+    dht_node.store(onion::make_onion_descriptor_record(recipient, recip_desc, now));
+
+    // ---- Now create the servers (threads) ----
+    onion::ReplyRelayServer reply_relay("127.0.0.1", 0);
+    const net::UdpSocket    reg_sender = net::UdpSocket::bind("127.0.0.1", 0);
+    reg_sender.send_to("127.0.0.1", reply_relay.port(), registration);
+    ASSERT_TRUE(wait_for([&] { return reply_relay.registered() >= 1; }));
+
+    // A publishes its onion descriptor: onion_addr = the reply relay.
+    onion::OnionDescriptor a_desc;
+    a_desc.onion_addr    = dht::Endpoint{ "127.0.0.1", reply_relay.port() };
+    a_desc.advertised_ip = "203.0.113.10";
+    dht_node.store(onion::make_onion_descriptor_record(a, a_desc, now));
+
+    // Resolve both intro points.
+    const auto recip_found = onion::lookup_onion_descriptor(
+            dht_node, rid, crypto::KeyPair::public_from_raw(recipient.pub_raw()), now);
+    ASSERT_TRUE(recip_found.has_value());
+    const auto a_found = onion::lookup_onion_descriptor(
+            dht_node, aid, crypto::KeyPair::public_from_raw(a.pub_raw()), now);
+    ASSERT_TRUE(a_found.has_value());
+
+    // Build both chain packets (payload = the sealed message, final_dest = the
+    // respective intro point); the chain relay's port is reserved now.
+    const std::uint16_t                h1_port = reserve_udp_port();
+    const std::vector<onion::OnionHop> hops{
+        { h1_id, h1.pub_raw(), dht::Endpoint{ "127.0.0.1", h1_port }, "198.51.100.1" },
+    };
+    const auto packet_a = onion::build_onion_packet(hops, env_a, recip_found->onion_addr);
+    const auto packet_b = onion::build_onion_packet(hops, env_b, a_found->onion_addr);
+    ASSERT_EQ(packet_a.size(), onion::kPacketSize);
+    ASSERT_EQ(packet_b.size(), onion::kPacketSize);
+
+    onion::OnionHopServer relay1("127.0.0.1", h1_port, h1, h1_id);
+
+    // Both directions send to the chain relay; it forwards each inner to its
+    // final_dest (the recipient's intro / A's reply relay).
+    const net::UdpSocket a_sender = net::UdpSocket::bind("127.0.0.1", 0);
+    a_sender.send_to("127.0.0.1", relay1.port(), packet_a);
+    const net::UdpSocket b_sender = net::UdpSocket::bind("127.0.0.1", 0);
+    b_sender.send_to("127.0.0.1", relay1.port(), packet_b);
+
+    // The recipient's intro receives env_a FROM the chain relay (not from A).
+    std::vector<uint8_t> recv_a;
+    std::string          fh_a;
+    std::uint16_t        fp_a = 0;
+    ASSERT_TRUE(intro.recv_from(recv_a, fh_a, fp_a));
+    EXPECT_EQ(fp_a, h1_port);
+    protocol::MessageType      type_a = protocol::MessageType::kMsgText;
+    const std::vector<uint8_t> body_a = session_b.open(recv_a, type_a);
+    EXPECT_EQ(type_a, protocol::MessageType::kMsgText);
+    EXPECT_EQ(body_a, text_a);
+
+    // A receives env_b FROM the reply relay (not from the recipient).
+    std::vector<uint8_t> recv_b;
+    std::string          fh_b;
+    std::uint16_t        fp_b = 0;
+    ASSERT_TRUE(a_recv.recv_from(recv_b, fh_b, fp_b));
+    EXPECT_EQ(fp_b, reply_relay.port());
+    protocol::MessageType      type_b = protocol::MessageType::kMsgText;
+    const std::vector<uint8_t> body_b = session_a.open(recv_b, type_b);
+    EXPECT_EQ(type_b, protocol::MessageType::kMsgText);
+    EXPECT_EQ(body_b, text_b);
+
+    // The chain relay forwarded both packets; the reply relay forwarded one.
+    ASSERT_TRUE(wait_for([&] { return relay1.forwarded() >= 2 && reply_relay.forwarded() >= 1; }));
 }
