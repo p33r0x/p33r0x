@@ -48,6 +48,7 @@ add_library(p33r0x_core SHARED
     onion/onion_relay.cpp
     onion/onion_descriptor.cpp
     onion/guard_store.cpp
+    onion/onion_reply.cpp
 )
 
 # Include interface: the build tree uses the source dir; the installed

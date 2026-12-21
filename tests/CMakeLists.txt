@@ -62,7 +62,8 @@ gtest_discover_tests(test_udp)
 add_executable(test_udp_reliable net/test_udp_reliable.cpp)
 target_link_libraries(test_udp_reliable PRIVATE p33r0x_core GTest::gtest
                            GTest::gtest_main)
-target_include_directories(test_udp_reliable PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(test_udp_reliable
+                            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_udp_reliable)
 
 # addr-echo (STUN-like observed-address service) + NAT probe: loopback
@@ -170,6 +171,16 @@ target_link_libraries(test_onion_guard_store PRIVATE p33r0x_core GTest::gtest
 target_include_directories(test_onion_guard_store PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_onion_guard_store)
+
+# Reply relay (ONION.md §11, option A): the signed registration codec and the
+# return path — the recipient replies to A through a chain whose final hop is
+# the reply relay, which routes the envelope by recipient_fp to A.
+add_executable(test_onion_reply onion/test_onion_reply.cpp)
+target_link_libraries(test_onion_reply PRIVATE p33r0x_core GTest::gtest
+                           GTest::gtest_main)
+target_include_directories(test_onion_reply PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_onion_reply)
 
 # Bootstrap: config parsing/loading, the source chain, and DhtNode::join.
 add_executable(test_bootstrap bootstrap/test_bootstrap.cpp)

@@ -307,6 +307,20 @@ from the last hop, delivers the session envelope to the recipient (via their
 current connection or polling at the next login). Offline accumulation
 (mailbox) — phase 4.
 
+**The return path (branch A, implemented — `core/onion/onion_reply`).** A sits
+behind NAT and has no onion address of its own, and the recipient sees only the
+last relay's IP — a direct reply would reveal A's IP. So A picks a **reply
+relay** and registers on it (a signed registration
+`{fingerprint, pub, host, port, sig}`; the relay checks the signature and that
+`pub` yields the fingerprint), and points its own onion descriptor at the reply
+relay's address. The recipient resolves A's descriptor, builds a chain to the
+reply relay (as final_dest) and sends the reply envelope; the reply relay reads
+`recipient_fp` from the envelope's plaintext AAD (without decrypting), finds A's
+address by the registration and forwards the envelope there. A's IP is hidden
+from the recipient (only the reply relay sees it); the session keys are
+end-to-end. The reply relay is stateful ({fingerprint -> address} + TTL) —
+unlike the stateless onion-hop.
+
 ## 11. Guard nodes (branch 2-A, file state)
 
 **Purpose:** the entry hop is stable over time (protection from sybil/eclipse
@@ -462,8 +476,13 @@ length + shuffle (§7), keepalive jitter. Documented honestly:
    record), re-published once per TTL/2. Tests: file round-trip/corruption/TTL,
    diversity/top-up/spoofing/expiry. The ctl integration + the chain
    TTL/re-creation — step 8.
-8. **Hybrid + ctl** (direct if possible, else onion; the always-onion option;
-   the indicator) + session reliability over UDP.
+8. **Hybrid + ctl + session reliability** (step 8 split into 8a-8e):
+   ✅ 8a — the session envelope over onion (the e2e test: a real envelope, not
+   a placeholder); ✅ 8b — the reply relay, the return path (branch A,
+   `core/onion/onion_reply`);
+   8c — the bidirectional session e2e; 8d — session reliability over UDP (§13);
+   8e — ctl: hybrid (direct, else onion) + `--always-onion` + the indicator +
+   guard sampling from bootstrap/DNS-seed.
 9. **Traffic-analysis v1** (fixed sizes/padding/jitter) + honest limitation
    documentation.
 
