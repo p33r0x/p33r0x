@@ -14,36 +14,45 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://gnu.org>.
 
-// End-to-end acceptance test 1 (ONION.md §1/§10): "a 1-1 chat goes through the
-// relays only, not a single direct packet". The recipient publishes an onion
-// descriptor (its intro point) to a DHT; A resolves it, builds an onion chain
-// through two relays to the intro point and sends a message. The recipient's
-// intro endpoint receives the message FROM THE LAST RELAY (not from A) — so the
-// path is relay-only. The payload is a placeholder for the future session
-// envelope (end-to-end encrypted, step 8); here the test demonstrates the
-// routing. Run: ./test_onion_e2e
+// End-to-end acceptance test 1 (ONION.md §1/§10/§12): "a 1-1 chat goes through
+// the relays only, not a single direct packet". The recipient publishes an
+// onion descriptor (its intro point) to a DHT. A and the recipient run a
+// handshake v1 in-process (pure crypto — no sockets) to derive the session
+// keys; A seals a text message into a session envelope (end-to-end encrypted)
+// and that envelope is the onion payload (the innermost layer). A resolves the
+// recipient's intro point, builds an onion chain through two relays and sends
+// the envelope. The recipient's intro endpoint receives the envelope FROM THE
+// LAST RELAY (H2), not from A — so the path is relay-only — and opens the
+// envelope back to the plaintext (the relays never had the session keys).
+// Run: ./test_onion_e2e
 //
-// TSAN note: the packet is built on the main thread before the relay servers
-// (threads) are created, so the OpenSSL provider cache the relays read is
-// ordered after the build by thread creation (as in test_onion_relay).
+// TSAN note: the handshake, the seal and the packet build all happen on the
+// main thread before the relay servers (threads) are created, so the OpenSSL
+// provider cache the relays read is ordered after the build by thread creation
+// (as in test_onion_relay). The recipient's open() afterwards only reads the
+// already-initialised cache (write-once), so it does not race the relays.
 #include "common/test_util.h"
 #include "onion/onion_chain.h"
 #include "onion/onion_descriptor.h"
 #include "onion/onion_relay.h"
+#include "protocol/handshake.h"
+#include "protocol/session.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace crypto = p33r0x::crypto;
-namespace dht    = p33r0x::dht;
-namespace net    = p33r0x::net;
-namespace onion  = p33r0x::onion;
+namespace crypto   = p33r0x::crypto;
+namespace dht      = p33r0x::dht;
+namespace net      = p33r0x::net;
+namespace onion    = p33r0x::onion;
+namespace protocol = p33r0x::protocol;
 using testutil::bytes;
 
 namespace
@@ -100,13 +109,35 @@ TEST(OnionE2E, ChatOneToOneThroughRelaysOnly)
 {
     const uint64_t now = 2'000'000;
 
-    // The recipient: an identity + an intro endpoint (a UDP socket on its onion
-    // address) that receives the message from the last relay.
+    // The two peers: A (the sender) and the recipient. The recipient binds an
+    // intro endpoint (a UDP socket on its onion address).
+    const crypto::KeyPair a         = crypto::KeyPair::generate();
     const crypto::KeyPair recipient = crypto::KeyPair::generate();
     const dht::NodeId     rid       = dht::node_id_from_public_key(recipient);
     const net::UdpSocket  intro     = net::UdpSocket::bind("127.0.0.1", 0);
     intro.set_timeouts(0, 3000);
     const dht::Endpoint intro_addr{ "127.0.0.1", intro.local_port() };
+
+    // Handshake v1, in-process (pure crypto — no sockets): A initiates, the
+    // recipient responds. The session keys are end-to-end; the relays never
+    // see them (ONION §12).
+    const crypto::KeyPair            epk_a = crypto::KeyPair::generate();
+    const crypto::KeyPair            epk_b = crypto::KeyPair::generate();
+    const protocol::HandshakeInitMsg init  = protocol::create_hs_init(a, epk_a);
+    protocol::HandshakeRespMsg       resp;
+    const std::vector<uint8_t>       a_fp = a.fingerprint();
+    const std::vector<uint8_t>       r_fp = recipient.fingerprint();
+    const protocol::SessionKeys keys_b = protocol::responder_finish(init, recipient, epk_b, resp, &a_fp);
+    const protocol::SessionKeys keys_a = protocol::initiator_finish(init, resp, a, epk_a, &r_fp);
+    protocol::Session           session_a(keys_a, a_fp, r_fp);
+    protocol::Session           session_b(keys_b, r_fp, a_fp);
+
+    // A seals a text message into a session envelope — the onion payload
+    // (the innermost layer). It is end-to-end encrypted: the relays see only
+    // the onion layers, never the envelope.
+    const std::vector<uint8_t> text     = bytes("hello-via-relays-only");
+    const std::vector<uint8_t> envelope = session_a.seal(
+            protocol::MessageType::kMsgText, 0, std::span<const uint8_t>(text.data(), text.size()));
 
     // The recipient publishes its onion descriptor (intro point) to the DHT.
     dht::DhtNode           dht_node = make_dht(now);
@@ -129,14 +160,13 @@ TEST(OnionE2E, ChatOneToOneThroughRelaysOnly)
     const std::uint16_t   h1_port = reserve_udp_port();
     const std::uint16_t   h2_port = reserve_udp_port();
 
-    // Build the packet FIRST (all main-thread crypto), before the relay threads
-    // exist — see the TSAN note at the top of the file.
+    // Build the packet FIRST (all main-thread crypto — the handshake, the seal
+    // and the wrap), before the relay threads exist — see the TSAN note above.
     const std::vector<onion::OnionHop> hops{
         { h1_id, h1.pub_raw(), dht::Endpoint{ "127.0.0.1", h1_port }, "198.51.100.1" },
         { h2_id, h2.pub_raw(), dht::Endpoint{ "127.0.0.1", h2_port }, "198.51.100.2" },
     };
-    const std::vector<uint8_t> message = bytes("hello-via-relays-only");
-    const auto                 packet = onion::build_onion_packet(hops, message, found->onion_addr);
+    const auto packet = onion::build_onion_packet(hops, envelope, found->onion_addr);
     ASSERT_EQ(packet.size(), onion::kPacketSize);
 
     // Start the relays on the reserved ports.
@@ -147,15 +177,20 @@ TEST(OnionE2E, ChatOneToOneThroughRelaysOnly)
     const net::UdpSocket a_sender = net::UdpSocket::bind("127.0.0.1", 0);
     a_sender.send_to("127.0.0.1", relay1.port(), packet);
 
-    // The recipient's intro endpoint receives the message FROM THE LAST RELAY
+    // The recipient's intro endpoint receives the envelope FROM THE LAST RELAY
     // (H2), not from A: the path is relay-only, not a single direct packet.
     std::vector<uint8_t> received;
     std::string          from_host;
     std::uint16_t        from_port = 0;
     ASSERT_TRUE(intro.recv_from(received, from_host, from_port));
     EXPECT_EQ(from_port, h2_port); // the last hop was the relay H2, not A
-    ASSERT_GE(received.size(), message.size());
-    EXPECT_EQ(std::vector<uint8_t>(received.begin(), received.begin() + message.size()), message);
+
+    // The recipient opens the session envelope back to the plaintext
+    // (end-to-end decryption; the relays never had the session keys).
+    protocol::MessageType      type = protocol::MessageType::kMsgText;
+    const std::vector<uint8_t> body = session_b.open(received, type);
+    EXPECT_EQ(type, protocol::MessageType::kMsgText);
+    EXPECT_EQ(body, text);
 
     // Both relays received and forwarded.
     ASSERT_TRUE(wait_for([&] { return relay1.forwarded() >= 1 && relay2.forwarded() >= 1; }));
