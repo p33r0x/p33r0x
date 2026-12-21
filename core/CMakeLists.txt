@@ -27,6 +27,7 @@ add_library(p33r0x_core SHARED
     identity/device_cert.cpp
     identity/rotation_cert.cpp
     identity/contacts.cpp
+    identity/name_service.cpp
     protocol/handshake.cpp
     protocol/session.cpp
     protocol/suite.cpp

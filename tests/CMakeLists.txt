@@ -38,6 +38,15 @@ target_link_libraries(test_identity PRIVATE p33r0x_core GTest::gtest)
 target_include_directories(test_identity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gtest_discover_tests(test_identity)
 
+# Name service (PLAN §4.3, step 8e-1): username validation, the domain-tagged
+# record key, the signed publication and the resolution over a local-store DHT.
+add_executable(test_name_service identity/test_name_service.cpp)
+target_link_libraries(test_name_service PRIVATE p33r0x_core GTest::gtest
+                      GTest::gtest_main)
+target_include_directories(test_name_service
+                      PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(test_name_service)
+
 add_executable(test_protocol protocol/test_protocol.cpp)
 target_link_libraries(test_protocol PRIVATE p33r0x_core GTest::gtest
                       GTest::gtest_main)
